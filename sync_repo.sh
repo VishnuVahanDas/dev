@@ -16,6 +16,7 @@ for d in "${SUBREPOS[@]}"; do
     git -C "$d" ls-files -co --exclude-standard -z | while IFS= read -r -d '' f; do
         p="$d/$f"
         [ -f "$p" ] || continue
+        git check-ignore -q --no-index -- "$p" && continue   # top-level .gitignore wins too
         if [ -L "$p" ]; then
             h=$(readlink "$p" | tr -d '\n' | git hash-object -w --stdin)
             mode=120000

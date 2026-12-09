@@ -137,6 +137,10 @@ class RtspCameraNode(Node):
         self.declare_parameter('drain_rate_hz', 200.0)
         self.declare_parameter('jpeg_encoder', 'auto')       # auto | nvjpegenc | jpegenc
         self.declare_parameter('decoder_max_performance', False)
+        # Scale published frames (hardware nvvidconv). 0 = native stream size. NGPS's TensorRT
+        # kernel takes 640x360, so a 1280x720 camera (SIYI A8 mini main.264) needs 640x360 here.
+        self.declare_parameter('output_width', 0)
+        self.declare_parameter('output_height', 0)
 
         def p(name):
             return self.get_parameter(name).get_parameter_value()
@@ -154,6 +158,10 @@ class RtspCameraNode(Node):
         self.archive_dir = p('archive_dir').string_value
         self.archive_split_bytes = int(p('archive_split_bytes').integer_value)
         self.decoder_max_perf = p('decoder_max_performance').bool_value
+        self.out_w = int(p('output_width').integer_value)
+        self.out_h = int(p('output_height').integer_value)
+        if (self.out_w > 0) != (self.out_h > 0):
+            raise ValueError('set both output_width and output_height, or neither')
 
         qos = QoSProfile(
             depth=max(1, int(p('qos_depth').integer_value)),
@@ -344,12 +352,15 @@ class RtspCameraNode(Node):
         decoder = 'nvv4l2decoder disable-dpb=true'
         if self.decoder_max_perf:
             decoder += ' enable-max-performance=1'
+        size = f',width={self.out_w},height={self.out_h}' if self.out_w > 0 else ''
         if self.jpeg_encoder == 'nvjpegenc':
             encode = f'nvjpegenc quality={self.jpeg_quality}'
+            if size:  # scale in NVMM on the VIC before the hardware encoder
+                encode = f'nvvidconv ! video/x-raw(memory:NVMM),format=I420{size} ! {encode}'
         else:
-            # nvvidconv pulls the frame out of NVMM; jpegenc then costs roughly a third
-            # of one core at 720p30, which the Orin's six cores absorb comfortably.
-            encode = ('nvvidconv ! video/x-raw,format=I420 '
+            # nvvidconv pulls the frame out of NVMM (and scales, if asked); jpegenc then costs
+            # roughly a third of one core at 720p30, which the Orin's six cores absorb comfortably.
+            encode = (f'nvvidconv ! video/x-raw,format=I420{size} '
                       f'! jpegenc quality={self.jpeg_quality}')
         # The leaky 1-deep queue stops nvv4l2decoder holding on to a decoded frame while
         # the encoder is busy; without it glass-to-glass was well above the 0.23-0.25 s

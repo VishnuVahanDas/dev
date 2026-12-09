@@ -6,5 +6,6 @@
 .venv/
 __pycache__/
 *.engine
+*.engine.*
 *.onnx
 **/.claude/settings.local.json

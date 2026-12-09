@@ -97,10 +97,15 @@ so no mAh failsafes and no sag compensation (`BATT_FS_VOLTSRC=0`). `BATT_ARM_VOL
 RC (2026-12-08): receiver detected, 16 ch; sticks ch1-4 1102..1927, throttle rests at ~1515; ch5 875 and ch6-10
 static (ch8 1906 with `RC8_OPTION=4` RTL). User confirmed this channel setup is intended; left as is.
 **Herelink buttons (2026-12-09, user-approved, superseding the ch8 RTL setup):**
-- A (ch6), B (ch7), D (ch10) and Home send flight-mode commands over MAVLink: A = STABILIZE, B = ALT_HOLD, D = LOITER, Home = RTL. Their RC channels have no FC function.
+- B (ch7), D (ch10) and Home send flight-mode commands over MAVLink: B = ALT_HOLD, D = LOITER, Home = RTL. Their RC channels have no FC function.
+- **A (ch6) = GPS / ngps source switch** since 2026-12-09 (user decision; was STABILIZE).
+  - `RC6_OPTION=90`: low = EKF source set 1 (GPS); high = set 3, which mirrors set 2 (ExtNav = ngps).
+  - It must be an RC toggle on ch6 in the Herelink, with no flight-mode command.
+  - **Keep A low (GPS) for everything except ngps tests.**
+  - There is no STABILIZE button now. B (ALT_HOLD) is the manual mode that works without GPS.
 - C (ch8) changes ch8 (1048 / 1906). It is made into GUIDED by `FLTMODE_CH` 5 -> 8 with `FLTMODE1` = `FLTMODE6` = 4 (GUIDED): both ch8 positions select GUIDED, so every press works. Hold it about 0.5 s; ArduPilot debounces the mode switch.
 - `RC8_OPTION` 4 -> 0 (no more RTL on ch8). The ch5 slots are not used now (FLTMODE2 ALT_HOLD, 3 GUIDED, 4 LOITER, 5 RTL).
-- The FC now starts up in GUIDED. Stick arming is refused in GUIDED, so press A or D before a manual take-off.
+- The FC now starts up in GUIDED. Stick arming is refused in GUIDED, so press D (or B) before a manual take-off.
 - Backups: `fc_backups/drone2_before_herelink_buttons_20261209_153602.param` and `drone2_before_button_c_ch8_20261209_154529.param`.
 - `RC9_OPTION=17` (AutoTune) is unchanged; which button drives ch9 is not yet known.
 - Failsafes on drone 2 (read 2026-12-09):
@@ -109,7 +114,29 @@ static (ch8 1906 with `RC8_OPTION=4` RTL). User confirmed this channel setup is 
   - `RTL_ALT_M=15`, `GUID_TIMEOUT=3`.
   - **Fence off** (`FENCE_ENABLE=0`, preset `TYPE=7` / `RADIUS=300` / `ALT_MAX=100`). The user chose to keep it off for the first field flight.
 - Field test checklist: commands go through `scripts/mav.sh <skill> key=value` over SSH on the Orin (calls the local MCP server).
-- **Conflict for ngps:** `apply_ngps_params.py` sets `RC8_OPTION=90` (EKF source switch on ch8). On this drone ch8 is button C and the mode channel, so put the source switch on another channel before applying the ngps params.
+- **ngps on drone 2: bench, 2026-12-09.**
+  - **FC:** `fc_backups/apply_ngps_params_drone2.py` (user-approved).
+    - Settings: `SERIAL6_PROTOCOL=45` (DDS on USB if02), `VISO_TYPE=1`, `EK3_SRC2/3_POSXY=6`, `EK3_SRC2/3_YAW=1`, `RC6_OPTION=90`, `SCR_ENABLE=1`, `VISO_DELAY_MS=250`.
+    - `srcfs_gps_fallback.lua` is running (`SRCFS_*` present).
+    - `ATC_INPUT_TC` and `EK3_SRC_OPTIONS` were left at drone 2's own values.
+    - Backup: `drone2_before_ngps_20261209_161134.param`.
+  - **Container:** `vps-jp7` was recreated. The old one pinned the old FC's if02 and is kept as `vps-jp7-oldfc`, with no restart.
+    - The new one mounts `/dev` with a cgroup rule for ttyACM (`c 166:* rmw`).
+    - `~/ngps_ws/run_fc_dds_agent.sh` finds `usb-CubePilot_*-if02` (env `FC_DDS_DEV`).
+    - The DDS session is up: all `/ap/*` topics, IMU about 139 Hz. Start the agent before or while the FC boots. The FC keeps pinging, so no reboot is needed.
+  - **Camera:** `rtsp_camera_node.py` with `rtsp_url:=rtsp://192.168.144.25:8554/main.264` gives `/camera/image_raw/compressed` at 25 Hz, H.265 1280x720.
+  - **Frame size fixed:** `rtsp_camera_node.py` has new `output_width`/`output_height` parameters, which scale on the hardware (nvvidconv). Use them with `-p output_width:=640 -p output_height:=360` to get 640x360 at 25 Hz.
+  - **TensorRT engine rebuilt on this Orin** (TRT 10.16) from `~/LightGlue-ONNX/weights/superpoint_lightglue_k1024_640x360.onnx`, using `scripts/build_tensorrt_engine.sh`.
+    - `test_trt_matcher.py` on an A8 frame pair: 516 matches, about 67 ms, the same as the old engine, but without the "different device" warning.
+    - The old engine is kept as `weights/...engine.nov21-bak`.
+    - Stop `qwen-vl` while building, for memory.
+  - **ngps node (`NGPS_CAMERA=a8mini`) on 640x360 A8 frames** runs the full loop at about 1 Hz ("searching: matches 0", because there is no map). "no altitude data from /ap/pose/filtered" appears until the FC has a home position (indoors), and nothing goes to `/ap/tf`.
+  - **Open items:**
+    - Make a map of the flying field.
+    - Measure the `a8mini` HFOV, offsets and latency (they are provisional).
+    - Test the button A switch and fallback (needs the Herelink, with A as an RC toggle on ch6).
+    - Optionally adapt the SITL + sat-cam stack to plain docker (it was written for distrobox) and move it off ports 14550/14551 and DDS domain 0.
+- ngps source switch: the old `apply_ngps_params.py` used `RC8_OPTION=90`. On drone 2 it is on RC6 (button A) instead, because ch8 is button C (GUIDED).
 `MNT1_TYPE` 8 -> 0 (2026-12-08, user-approved): the FC's Siyi driver forces LOCK/FOLLOW and streams targets,
 which would override mav-agent's FPV lock-forward. A8 is now controlled only via the SIYI SDK (mav-agent/ngps).
 Before 2026-12-09 the FC came up in RTL after reboots (ch8 high, `RC8_OPTION=4`). It now comes up in GUIDED (see the Herelink buttons above).

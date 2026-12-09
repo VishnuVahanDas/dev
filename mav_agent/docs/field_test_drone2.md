@@ -14,13 +14,13 @@ Prepared 2026-12-09. The geofence stays **off** for this flight (team decision).
 |---|---|---|
 | **D** | LOITER | Holds position. **First reaction to any problem.** |
 | **Home** | RTL | Climbs to 15 m and flies back to the take-off point |
-| **B** | ALT_HOLD | Holds altitude only |
-| **A** | STABILIZE | Full manual |
+| **B** | ALT_HOLD | Manual, holds altitude only (no GPS needed) |
+| **A** | *GPS / ngps switch* | **Keep LOW (GPS) for this whole test.** Not a flight mode. |
 | **C** (hold ½ s) | GUIDED | Gives control **back** to mav-agent |
 
-- Pressing A, B, D or Home **locks mav-agent out at once**: it refuses all commands until C is pressed.
+- Pressing B, D or Home **locks mav-agent out at once**: it refuses all commands until C is pressed.
 - After C the drone just hovers until mav-agent sends a new command. It does not resume an old move or follow.
-- The FC starts up in **GUIDED**. Stick arming is refused in GUIDED, so **press D (or A) before a manual take-off**.
+- The FC starts up in **GUIDED**. Stick arming is refused in GUIDED, so **press D (or B) before a manual take-off**.
 
 ## Automatic safety (FC)
 
