@@ -1,0 +1,147 @@
+# Field test checklist: drone 2 (mav-agent + Herelink)
+
+First outdoor flight of mav-agent on drone 2 (CubeOrange+ `2D0045`, Orin NX, SIYI A8, Herelink).
+Prepared 2026-12-09. The geofence stays **off** for this flight (team decision).
+
+## Roles
+
+- **Pilot:** holds the Herelink the whole time and can take over at any moment.
+- **Operator:** types mav-agent commands on the GCS laptop (SSH into the Orin).
+
+## Taking over (pilot)
+
+| Button | Mode | Use |
+|---|---|---|
+| **D** | LOITER | Holds position. **First reaction to any problem.** |
+| **Home** | RTL | Climbs to 15 m and flies back to the take-off point |
+| **B** | ALT_HOLD | Holds altitude only |
+| **A** | STABILIZE | Full manual |
+| **C** (hold ½ s) | GUIDED | Gives control **back** to mav-agent |
+
+- Pressing A, B, D or Home **locks mav-agent out at once**: it refuses all commands until C is pressed.
+- After C the drone just hovers until mav-agent sends a new command. It does not resume an old move or follow.
+- The FC starts up in **GUIDED**. Stick arming is refused in GUIDED, so **press D (or A) before a manual take-off**.
+
+## Automatic safety (FC)
+
+- RC link lost: RTL. Ground station lost: RTL.
+- Battery 21.0 V: RTL. Battery 19.8 V: LAND.
+- In GUIDED, if mav-agent stops sending commands for 3 s, the drone stops.
+- RTL climbs to **15 m**: fly where nothing nearby is taller.
+- **No geofence**: keep moves small (2 m or less) and stay in line of sight.
+
+---
+
+## 0. Before leaving (at the bench)
+
+1. **The laptop must reach the Orin through the Herelink.** Connect the laptop to the Herelink ground unit, then check:
+   ```
+   ping 192.168.144.30
+   ssh vyom@192.168.144.30
+   ```
+   **Do not go to the field until this works.** Without it no mav-agent command can be sent.
+2. Batteries charged (6S, about 25 V). Props and tools packed. Herelink charged.
+3. On the Herelink, the follow video is set to `rtsp://192.168.144.30:8555/follow`.
+
+## 1. Power-up checks at the field
+
+Put the drone in an open area. **Props on, Herelink on, pilot ready.**
+On the laptop, SSH into the Orin and run:
+
+```bash
+cd ~/Documents/dev/mav_agent
+systemctl is-active mav-agent-router qwen-vl mav-agent-mcp   # all three: "active"
+scripts/mav.sh connect
+scripts/mav.sh status            # "Connected: True", shows the flight mode
+scripts/mav.sh vehicle_state     # GPS 3D fix, 10+ satellites, battery ~25 V
+python3 scripts/siyi_gimbal.py lock-forward    # camera straight ahead, must end OK
+```
+
+The Herelink must show the camera with "mav-agent: idle" in the corner.
+
+## 2. Manual check flight (pilot only)
+
+1. Press **D** (LOITER), arm with the sticks, take off to about 3 m. Hover 30 s and check that it holds position.
+2. Press **Home** (RTL): it climbs to 15 m and returns over the take-off point. Press **D** to stop the RTL.
+3. Land with the sticks and disarm.
+
+## 3. mav-agent flight (operator; pilot's thumb near D)
+
+```bash
+scripts/mav.sh arm_takeoff altitude=3                 # GUIDED, arm, climb to 3 m
+scripts/mav.sh move_to_position x=2 y=0 z=0           # 2 m forward
+scripts/mav.sh move_to_position x=-2 y=0 z=0          # 2 m back
+scripts/mav.sh move_to_position x=0 y=2 z=0           # 2 m right
+scripts/mav.sh set_yaw_rate yaw_rate=0.3 duration=3   # slow turn right
+scripts/mav.sh status
+```
+
+`x` = forward, `y` = right, `z` = down (metres, body frame). `z=0` keeps the altitude.
+
+## 4. Override test (most important)
+
+```bash
+scripts/mav.sh move_velocity vx=0.5 duration=6        # slow forward
+```
+
+1. **While it moves, the pilot presses D.** Expected: the drone stops and holds in LOITER.
+2. `scripts/mav.sh move_to_position x=1 y=0 z=0`. Expected: **refused** ("Pilot/GCS has control").
+3. **The pilot holds C** (GUIDED).
+4. `scripts/mav.sh move_to_position x=1 y=0 z=0`. Expected: **works**.
+
+## 5. Vision
+
+```bash
+scripts/mav.sh describe
+scripts/mav.sh describe prompt="Is there a person in view? Where?"
+```
+
+## 6. Follow: yaw only (person about 8-10 m in front)
+
+```bash
+scripts/mav.sh follow query="person in <colour> shirt"
+```
+
+1. Herelink shows a **yellow blinking box** with "CONFIRM TARGET" and a countdown. The drone does **not** move yet.
+2. **Right person?** Run `scripts/mav.sh follow_confirm`. The box turns **green**, and the person walks slowly left and right. Expected: the drone **turns** to keep them centred. No forward motion, no height change.
+3. **Wrong person?** Run `scripts/mav.sh stop` and try a more specific description.
+4. Not confirmed within 20 s: it cancels by itself and nothing is sent.
+5. To end: `scripts/mav.sh stop`.
+
+## 7. Follow with distance keeping (only if step 6 went well)
+
+```bash
+scripts/mav.sh follow query="person in <colour> shirt" keep_distance=true target_size=0.4
+scripts/mav.sh follow_confirm
+```
+
+The person walks slowly toward and away from the drone. Expected: the drone backs off and follows, at 0.5 m/s at most, at constant height.
+
+```bash
+scripts/mav.sh stop
+```
+
+## 8. Land
+
+```bash
+scripts/mav.sh land          # or: scripts/mav.sh rtl
+```
+
+After the flight, copy the FC log (SD card, or download it in Mission Planner) and note anything unexpected, with the time.
+
+---
+
+## Quick abort
+
+- **Pilot:** press **D** (or **Home** for RTL).
+- **Operator:** `scripts/mav.sh stop`, then `scripts/mav.sh land`.
+
+## Reference
+
+- On the Orin, `scripts/mav.sh list` shows all commands and their arguments. Arguments are `key=value`; quote values with spaces.
+- Follow video on the Herelink shows:
+  - **yellow**: waiting for confirmation;
+  - **green**: following, with the speed and yaw being sent;
+  - **red**: follow ended, with the reason.
+- Video URL: `rtsp://192.168.144.30:8555/follow`.
+- Setup details are in `mav_agent/agent.md`.

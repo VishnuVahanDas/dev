@@ -11,6 +11,11 @@ The working files from the Jetson Orin NX companion computer on the CubeOrange+ 
 Not included: `mavlink-router` (unmodified upstream; build it from github.com/mavlink-router/mavlink-router),
 Python virtualenvs, and the TensorRT/ONNX weights in `ngps_flight/ap_ngps_ros2/weights/`.
 
+## Field test
+
+Checklist for the first mav-agent field flight on drone 2:
+[`mav_agent/docs/field_test_drone2.md`](mav_agent/docs/field_test_drone2.md)
+
 ## Updating this repo
 
 `mav_agent/` and `ngps_flight/` are separate git clones on the Orin, and they keep their own history.

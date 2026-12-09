@@ -103,6 +103,12 @@ static (ch8 1906 with `RC8_OPTION=4` RTL). User confirmed this channel setup is 
 - The FC now starts up in GUIDED. Stick arming is refused in GUIDED, so press A or D before a manual take-off.
 - Backups: `fc_backups/drone2_before_herelink_buttons_20261209_153602.param` and `drone2_before_button_c_ch8_20261209_154529.param`.
 - `RC9_OPTION=17` (AutoTune) is unchanged; which button drives ch9 is not yet known.
+- Failsafes on drone 2 (read 2026-12-09):
+  - `FS_THR_ENABLE=1` (RC loss -> RTL), `FS_GCS_ENABLE=1`, `FS_EKF_ACTION=1`;
+  - `BATT_FS_LOW_ACT=2` (RTL at 21.0 V), `BATT_FS_CRT_ACT=1` (LAND at 19.8 V);
+  - `RTL_ALT_M=15`, `GUID_TIMEOUT=3`.
+  - **Fence off** (`FENCE_ENABLE=0`, preset `TYPE=7` / `RADIUS=300` / `ALT_MAX=100`). The user chose to keep it off for the first field flight.
+- Field test checklist: commands go through `scripts/mav.sh <skill> key=value` over SSH on the Orin (calls the local MCP server).
 - **Conflict for ngps:** `apply_ngps_params.py` sets `RC8_OPTION=90` (EKF source switch on ch8). On this drone ch8 is button C and the mode channel, so put the source switch on another channel before applying the ngps params.
 `MNT1_TYPE` 8 -> 0 (2026-12-08, user-approved): the FC's Siyi driver forces LOCK/FOLLOW and streams targets,
 which would override mav-agent's FPV lock-forward. A8 is now controlled only via the SIYI SDK (mav-agent/ngps).
