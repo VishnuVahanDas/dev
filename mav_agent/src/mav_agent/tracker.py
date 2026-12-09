@@ -4,6 +4,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import cv2
@@ -22,19 +23,76 @@ GetFrameFn = Callable[[], np.ndarray | None]
 
 
 class DroneVisualServoingController:
-    def __init__(
-        self, forward_speed=0.2, vertical_error_gain=0.0012, lateral_error_to_yaw_rate=0.001
-    ):
-        self.forward_speed = forward_speed
-        self.vertical_error_gain = vertical_error_gain
-        self.lateral_error_to_yaw_rate = lateral_error_to_yaw_rate
-        self.max_vz = 0.45
-        self.max_yaw_rate = 0.5
+    """Image-based follow for a forward-looking camera.
 
-    def compute_velocity_control(self, target_x, target_y, center_x, center_y, lock_altitude=False):
+    - Yaw: turn toward the target (horizontal pixel error -> yaw rate).
+    - Forward/back (only with keep_distance): hold the target's apparent HEIGHT at
+      `target_height_frac` of the frame. Smaller than that -> move forward, bigger -> back off.
+      Forward motion is suppressed while the box touches the top/bottom edge (a cut-off box looks
+      smaller than the target is) or while the target is far off-center (turn first).
+    - Vertical: altitude is held unless lock_altitude=False. With a level camera a target seen
+      from above sits below the image center, so vertical centering would descend toward it.
+
+    Before 2026-12-09 this always flew forward at a constant 0.2 m/s and descended to center the
+    target vertically (it would close in on a person indefinitely).
+    """
+
+    def __init__(
+        self,
+        lateral_error_to_yaw_rate=0.001,
+        max_yaw_rate=0.5,
+        distance_gain=1.0,
+        target_height_frac=0.5,
+        size_deadband=0.05,
+        max_forward=0.5,
+        max_backward=0.5,
+        vertical_error_gain=0.0012,
+        max_vz=0.45,
+    ):
+        self.lateral_error_to_yaw_rate = lateral_error_to_yaw_rate  # rad/s per pixel
+        self.max_yaw_rate = max_yaw_rate  # rad/s
+        self.distance_gain = distance_gain  # m/s per unit of (target - actual) height fraction
+        self.target_height_frac = target_height_frac  # box height / frame height to hold
+        self.size_deadband = size_deadband
+        self.max_forward = max_forward  # m/s
+        self.max_backward = max_backward  # m/s
+        self.vertical_error_gain = vertical_error_gain  # m/s down per px (lock_altitude=False)
+        self.max_vz = max_vz
+
+    def forward_speed(self, box_y, box_h, frame_h, error_x=0.0, center_x=None) -> float:
+        """Body-frame forward speed (m/s, negative = back off) from the box height."""
+        if frame_h <= 0 or box_h <= 0:
+            return 0.0
+        err = self.target_height_frac - box_h / frame_h  # > 0: too small/far -> forward
+        if abs(err) < self.size_deadband:
+            return 0.0
+        vx = max(-self.max_backward, min(self.max_forward, self.distance_gain * err))
+        if vx > 0:
+            edge = 2.0  # px
+            if box_y <= edge or box_y + box_h >= frame_h - edge:
+                return 0.0  # box cut off by the frame: it may be closer than it looks
+            if center_x and abs(error_x) > 0.5 * center_x:
+                return 0.0  # target far off to the side: turn toward it first
+        return vx
+
+    def compute_velocity_control(
+        self,
+        target_x,
+        target_y,
+        center_x,
+        center_y,
+        lock_altitude=True,
+        *,
+        keep_distance=False,
+        box=None,
+        frame_h=None,
+    ):
+        """(vx, vy, vz, yaw_rate) in body frame. box = (x, y, w, h) of the target, frame_h = height."""
         error_x = target_x - center_x
         error_y = target_y - center_y
-        vx = self.forward_speed
+        vx = 0.0
+        if keep_distance and box is not None and frame_h:
+            vx = self.forward_speed(box[1], box[3], frame_h, error_x, center_x)
         vy = 0.0
         yaw_rate = self.lateral_error_to_yaw_rate * error_x
         yaw_rate = max(-self.max_yaw_rate, min(self.max_yaw_rate, yaw_rate))
@@ -63,8 +121,31 @@ def _create_csrt_tracker():
     )
 
 
+@dataclass
+class FollowView:
+    """What the follow loop is doing, for the video overlay and status (copied on read)."""
+
+    state: str = "IDLE"  # IDLE | CONFIRM | TRACKING | ENDED
+    query: str | None = None
+    message: str = ""
+    frame: np.ndarray | None = None  # last frame the tracker processed (RGB)
+    box: tuple[float, float, float, float] | None = None  # x, y, w, h on `frame`
+    cmd: tuple[float, float, float, float] | None = None  # vx, vy, vz, yaw_rate last sent
+    confirm_deadline: float | None = None
+    keep_distance: bool = False
+    target_size: float = 0.5
+    ended_at: float | None = None
+
+
 class FollowController:
-    """CSRT tracking loop and visual servoing (~30Hz). Owns the follow thread."""
+    """Qwen detection -> CSRT tracking loop -> visual servoing (velocity + yaw rate).
+
+    With confirm=True (the default) the loop starts in CONFIRM: the target box is tracked and
+    shown on the overlay video, but NO motion is sent until `confirm()` (skill follow_confirm).
+    It ends by itself after `confirm_timeout` s without a confirmation.
+    """
+
+    CONFIRM_TIMEOUT = 20.0
 
     def __init__(
         self,
@@ -90,6 +171,28 @@ class FollowController:
         self._tracking_thread: threading.Thread | None = None
         self._current_object: str | None = None
         self._last_bbox: tuple[float, float, float, float] | None = None
+        self._keep_distance = False
+        self._sent_motion = False
+        self._view = FollowView()
+        self._view_lock = threading.Lock()
+
+    # ---- state for the overlay / status ---------------------------------------------------
+
+    def _set_view(self, **changes) -> None:
+        with self._view_lock:
+            for k, v in changes.items():
+                setattr(self._view, k, v)
+            if changes.get("state") == "ENDED":
+                self._view.ended_at = time.time()
+
+    def view(self) -> FollowView:
+        with self._view_lock:
+            return replace(self._view)
+
+    def state(self) -> str:
+        return self.view().state
+
+    # ---- control ---------------------------------------------------------------------------
 
     def _motion_preflight(self) -> str | None:
         if not self._control.is_connected:
@@ -105,7 +208,28 @@ class FollowController:
             return True
         return _control_under_lock(self._session, check)
 
-    def track(self, query: str | None = None, duration: float = 0.0) -> str:
+    def track(
+        self,
+        query: str | None = None,
+        duration: float = 0.0,
+        *,
+        keep_distance: bool = False,
+        target_size: float | None = None,
+        confirm: bool = True,
+        confirm_timeout: float | None = None,
+    ) -> str:
+        """Follow `query`. Holds altitude and yaws toward the target. keep_distance also moves
+        forward/back to hold the target at `target_size` (box height / frame height).
+        confirm=True: lock on and wait for confirm() before sending any motion."""
+        if self._tracking_active:
+            return (
+                f"Follow already running ({self.state()}, {self._current_object}). Run stop first."
+            )
+        if target_size is not None:
+            if not 0.05 <= target_size <= 0.95:
+                return "Invalid target_size (expected 0.05..0.95, box height / frame height)."
+            self.servoing_controller.target_height_frac = target_size
+        self._keep_distance = keep_distance
         if self._session is not None and not self._session.start_video():
             return (
                 "Error: No video source. For mavlink use --image-source udp with "
@@ -128,6 +252,14 @@ class FollowController:
                 qwen_api=self._qwen_api,
             )
             if bbox is None:
+                self._set_view(
+                    state="ENDED",
+                    query=query,
+                    frame=frame,
+                    box=None,
+                    cmd=None,
+                    message=f"no {query or 'object'} found",
+                )
                 return f"No object detected for query={query!r}"
             csrt = _create_csrt_tracker()
             x1, y1, x2, y2 = bbox
@@ -153,14 +285,21 @@ class FollowController:
                     f"Failed to initialize CSRT tracker. Qwen bbox xyxy="
                     f"[{x1:.0f},{y1:.0f},{x2:.0f},{y2:.0f}] on {fw}x{fh} frame."
                 )
-            center_x = fw / 2
-            center_y = fh / 2
-            target_x = x + w / 2
-            target_y = y + h / 2
-            vx, vy, vz, yaw_rate = self.servoing_controller.compute_velocity_control(
-                target_x, target_y, center_x, center_y, lock_altitude=False
-            )
             self._current_object = query or "object"
+            self._sent_motion = False
+            timeout = self.CONFIRM_TIMEOUT if confirm_timeout is None else confirm_timeout
+            self._set_view(
+                state="CONFIRM" if confirm else "TRACKING",
+                query=self._current_object,
+                message="",
+                frame=frame,
+                box=(x, y, w, h),
+                cmd=None,
+                confirm_deadline=time.time() + timeout if confirm else None,
+                keep_distance=keep_distance,
+                target_size=self.servoing_controller.target_height_frac,
+                ended_at=None,
+            )
             self._tracking_active = True
             self._tracking_thread = threading.Thread(
                 target=self._visual_servoing_loop,
@@ -168,68 +307,126 @@ class FollowController:
                 daemon=True,
             )
             self._tracking_thread.start()
+            box_txt = (
+                f"bbox xyxy=[{x1:.0f},{y1:.0f},{x2:.0f},{y2:.0f}] on {fw}x{fh}, "
+                f"size {h / fh:.2f} of frame height. "
+            )
+            mode_txt = (
+                f"Altitude held; keeping distance (target size "
+                f"{self.servoing_controller.target_height_frac:.2f}). "
+                if keep_distance
+                else "Altitude held; yaw only (no forward/back motion). "
+            )
+            if confirm:
+                return (
+                    f"Target locked: {self._current_object}, {box_txt}"
+                    "NOT MOVING YET. Check the box on the follow video "
+                    "(overlay stream, e.g. on the Herelink), then run follow_confirm to start "
+                    f"or stop to cancel. Expires in {timeout:.0f} s without confirmation. "
+                    + mode_txt
+                )
             return (
-                f"Tracking started for {self._current_object}. "
-                f"bbox xyxy=[{x1:.0f},{y1:.0f},{x2:.0f},{y2:.0f}] "
-                f"csrt xywh=({x:.0f},{y:.0f},{w:.0f},{h:.0f}) frame={fw}x{fh}. "
-                f"first_cmd vx={vx:.3f} vy={vy:.3f} vz={vz:.3f} yaw_rate={yaw_rate:.3f} (body m/s, rad/s). "
-                "Runs until stop or CSRT loses the target."
+                f"Tracking started for {self._current_object} (no confirmation), {box_txt}"
+                + mode_txt
+                + "Runs until stop or CSRT loses the target."
             )
         except Exception as e:
             self.stop()
             logger.exception("track failed")
             return f"Tracking failed: {e}"
 
+    def confirm(self) -> str:
+        """Start sending motion for a target that is waiting in CONFIRM."""
+        v = self.view()
+        if v.state != "CONFIRM" or not self._tracking_active:
+            return (
+                f"Nothing to confirm (follow state: {v.state}"
+                + (f", {v.message}" if v.message else "")
+                + "). Run follow first."
+            )
+        preflight = self._motion_preflight()  # time has passed: re-check GUIDED + armed + latch
+        if preflight:
+            self._tracking_active = False
+            self._set_view(state="ENDED", message="confirm refused: " + preflight)
+            return preflight
+        self._set_view(state="TRACKING", confirm_deadline=None)
+        logger.info("follow confirmed: %s", v.query)
+        return f"Confirmed. Following {v.query}. Run stop to end."
+
     def _visual_servoing_loop(self, csrt, duration: float) -> None:
         start_time = time.time()
         lost_track_count = 0
         max_lost_frames = 100
         frame_count = 0
-        logger.info("Visual servo loop started (vel+yaw_rate setpoints ~30Hz)")
+        end_msg = "stopped"
+        logger.info("Visual servo loop started (state %s)", self.state())
         try:
-            while self._tracking_active and (duration <= 0 or time.time() - start_time < duration):
+            while self._tracking_active:
+                view = self.view()
+                if view.state == "CONFIRM":
+                    if view.confirm_deadline and time.time() > view.confirm_deadline:
+                        end_msg = "not confirmed in time, nothing sent"
+                        logger.info("follow: %s", end_msg)
+                        break
+                elif duration > 0 and time.time() - start_time >= duration:
+                    end_msg = f"duration {duration:.0f} s reached"
+                    break
                 frame = self._get_frame()
                 if frame is None:
                     time.sleep(0.01)
                     continue
                 frame_count += 1
                 if not self._agent_has_control():
-                    logger.warning(
-                        "follow stopped: vehicle left GUIDED or pilot/GCS took control"
-                    )
+                    end_msg = "pilot/GCS took control (left GUIDED)"
+                    logger.warning("follow stopped: vehicle left GUIDED or pilot/GCS took control")
                     break
                 ok, bbox = csrt.update(frame)
                 if not ok:
                     lost_track_count += 1
+                    self._set_view(frame=frame, box=None)
                     if lost_track_count >= max_lost_frames:
+                        end_msg = "target lost"
                         logger.warning("CSRT lost track after %d frames", frame_count)
                         break
                     continue
                 lost_track_count = 0
                 x, y, w, h = bbox
+                if view.state == "CONFIRM":
+                    self._set_view(frame=frame, box=(x, y, w, h))
+                    time.sleep(0.033)
+                    continue
                 current_x = x + w / 2
                 current_y = y + h / 2
                 fh, fw = frame.shape[:2]
                 center_x = fw / 2
                 center_y = fh / 2
                 vx, vy, vz, yaw_rate = self.servoing_controller.compute_velocity_control(
-                    current_x, current_y, center_x, center_y, lock_altitude=False
+                    current_x,
+                    current_y,
+                    center_x,
+                    center_y,
+                    keep_distance=self._keep_distance,
+                    box=(x, y, w, h),
+                    frame_h=fh,
                 )
                 sent = _control_under_lock(
                     self._session,
-                    lambda: self._control.move_velocity(
-                        vx, vy, vz, yaw_rate, 0, lock_altitude=False
+                    lambda vx=vx, vy=vy, vz=vz, yaw_rate=yaw_rate: self._control.move_velocity(
+                        vx, vy, vz, yaw_rate, 0, lock_altitude=True
                     ),
                 )
+                self._sent_motion = True
+                self._set_view(frame=frame, box=(x, y, w, h), cmd=(vx, vy, vz, yaw_rate))
                 if frame_count == 1 or frame_count % 30 == 0:
                     logger.info(
-                        "follow frame=%d bbox=(%.0f,%.0f,%.0f,%.0f) err=(%.0f,%.0f) "
+                        "follow frame=%d bbox=(%.0f,%.0f,%.0f,%.0f) size=%.2f err=(%.0f,%.0f) "
                         "cmd vx=%.3f vy=%.3f vz=%.3f yaw_rate=%.3f sent=%s",
                         frame_count,
                         x,
                         y,
                         w,
                         h,
+                        h / fh,
                         current_x - center_x,
                         current_y - center_y,
                         vx,
@@ -239,22 +436,37 @@ class FollowController:
                         sent,
                     )
                 if not sent and frame_count <= 3:
-                    logger.warning("move_velocity returned False (check GUIDED, armed, MAVLink link)")
+                    logger.warning(
+                        "move_velocity returned False (check GUIDED, armed, MAVLink link)"
+                    )
                 time.sleep(0.033)
         except Exception:
+            end_msg = "error (see log)"
             logger.exception("visual servo loop error")
         finally:
-            _control_under_lock(self._session, lambda: self._control.stop_motion())
+            if self._sent_motion:
+                _control_under_lock(self._session, lambda: self._control.stop_motion())
             self._tracking_active = False
-            logger.info("Visual servo loop ended after %d frames", frame_count)
+            if self.state() != "ENDED":
+                self._set_view(state="ENDED", message=end_msg, cmd=None, confirm_deadline=None)
+            logger.info("Visual servo loop ended after %d frames (%s)", frame_count, end_msg)
 
     def stop(self) -> str:
+        was = self.state()
         self._tracking_active = False
         if self._tracking_thread and self._tracking_thread.is_alive():
             self._tracking_thread.join(timeout=2.0)
-        _control_under_lock(self._session, lambda: self._control.stop_motion())
+        if self._sent_motion:
+            _control_under_lock(self._session, lambda: self._control.stop_motion())
         self._current_object = None
-        return "Tracking stopped"
+        if was in ("CONFIRM", "TRACKING"):
+            self._set_view(
+                state="ENDED",
+                message="cancelled" if was == "CONFIRM" else "stopped",
+                cmd=None,
+                confirm_deadline=None,
+            )
+        return "Follow cancelled (nothing was sent)" if was == "CONFIRM" else "Tracking stopped"
 
     def is_active(self) -> bool:
         return self._tracking_active

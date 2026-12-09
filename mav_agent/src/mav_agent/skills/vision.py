@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from mav_agent.qwen_bbox import describe_frame_with_qwen
 from mav_agent.session import DroneSession
-from mav_agent.skills.helpers import query_from_args
+from mav_agent.skills.helpers import bool_arg, query_from_args
 from mav_agent.skills.registry import register_skill
 
 
@@ -47,7 +47,18 @@ def _follow(session: DroneSession, args: dict[str, str]) -> str:
         duration = float(duration_s)
     except ValueError:
         return "Invalid duration (expected a number)."
-    return session.get_tracker().track(query=query, duration=duration)
+    size_s = (args.get("target_size") or "").strip()
+    try:
+        target_size = float(size_s) if size_s else None
+    except ValueError:
+        return "Invalid target_size (expected a number, box height / frame height)."
+    return session.get_tracker().track(
+        query=query,
+        duration=duration,
+        keep_distance=bool_arg(args, "keep_distance", False),
+        target_size=target_size,
+        confirm=bool_arg(args, "confirm", True),
+    )
 
 
 def register_vision_skills() -> None:
@@ -67,12 +78,26 @@ def register_vision_skills() -> None:
     )
     register_skill(
         "follow",
-        "Start visual follow: Qwen bbox + CSRT + velocity commands",
+        "Start visual follow: Qwen bbox + CSRT tracker. Holds altitude and yaws to keep the "
+        "target centered; with keep_distance=true also moves forward/back to hold its size. "
+        "By default it only LOCKS ON and waits: the operator checks the box on the follow "
+        "video, then follow_confirm starts motion (stop cancels; expires after 20 s). "
+        "Never call follow_confirm yourself unless the user confirms the target.",
         _follow,
         for_openai={
             "query": "What to detect and track (e.g. person, car)",
-            "duration": "Seconds to run; 0 means until stop",
+            "duration": "Seconds to run after confirmation; 0 means until stop",
+            "confirm": "true/false, default true (wait for follow_confirm before moving)",
+            "keep_distance": "true/false, default false (yaw only, no forward/back motion)",
+            "target_size": "With keep_distance: target box height / frame height to hold "
+            "(0.05-0.95, default 0.5; bigger = closer)",
         },
+    )
+    register_skill(
+        "follow_confirm",
+        "Start motion for the target that follow locked on (only after the user has checked "
+        "the box on the follow video and confirmed it)",
+        lambda session, args: session.get_tracker().confirm(),
     )
     register_skill(
         "stop",

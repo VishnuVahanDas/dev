@@ -1,9 +1,22 @@
 from __future__ import annotations
 
+import time
+
 from mav_agent.defaults import DEFAULT_TELEMETRY_HZ
 from mav_agent.session import DroneSession
 from mav_agent.skills.helpers import ensure_connected, float_arg
 from mav_agent.skills.registry import list_skills, register_skill
+
+
+def _follow_label(v) -> str:
+    if v.state == "IDLE":
+        return "idle"
+    text = f"{v.state} ({v.query or 'object'}"
+    if v.state == "CONFIRM" and v.confirm_deadline:
+        text += f", waiting for follow_confirm, {max(0.0, v.confirm_deadline - time.time()):.0f} s left"
+    if v.message:
+        text += f", {v.message}"
+    return text + ")"
 
 
 def _image_source_label(session: DroneSession) -> str:
@@ -21,6 +34,8 @@ def _status(session: DroneSession, args: dict[str, str]) -> str:
         f"Backend: {c.backend_name}",
         f"Connected: {c.is_connected}",
         f"Tracking active: {t.is_active()}",
+        "Follow: " + _follow_label(t.view()),
+        f"Follow video: {session.overlay_url or 'off'}",
         f"Image source: {_image_source_label(session)}",
     ]
     if c.is_connected:

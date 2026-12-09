@@ -23,6 +23,7 @@ from mav_agent.defaults import (
     DEFAULT_MCP_HOST,
     DEFAULT_MCP_PORT,
     DEFAULT_OPENAI_MODEL,
+    DEFAULT_OVERLAY_PORT,
     DEFAULT_QWEN_MODEL,
     DEFAULT_ROS_IMAGE_TOPIC,
     DEFAULT_VIDEO_UDP_PORT,
@@ -298,6 +299,13 @@ def main() -> None:
         default=DEFAULT_MCP_PORT,
         help=f"MCP port (default {DEFAULT_MCP_PORT})",
     )
+    p.add_argument(
+        "--overlay-port",
+        type=int,
+        default=DEFAULT_OVERLAY_PORT,
+        help="RTSP port for the annotated follow video, rtsp://<this-host>:PORT/follow "
+        f"(MCP mode; all interfaces, view only; 0 = off; default {DEFAULT_OVERLAY_PORT})",
+    )
     args = p.parse_args()
     control_config = _build_control_config(args)
     session = DroneSession(
@@ -310,6 +318,14 @@ def main() -> None:
 
     if args.mcp:
         _maybe_start_video(session, control_config, args.rtsp)
+        overlay = None
+        if args.overlay_port > 0:
+            from mav_agent.overlay import OverlayStreamer
+
+            overlay = OverlayStreamer(session, args.overlay_port)
+            overlay.start()
+            session.overlay_url = overlay.url
+            print(f"Follow video: {overlay.url}", flush=True)
         try:
             from mav_agent.mcp.server import run_mcp_blocking
 
@@ -319,6 +335,8 @@ def main() -> None:
             )
             run_mcp_blocking(session, host=args.mcp_host, port=args.mcp_port)
         finally:
+            if overlay is not None:
+                overlay.stop()
             session.close()
         return
 

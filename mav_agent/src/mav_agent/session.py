@@ -52,6 +52,11 @@ class DroneSession:
         self._perception_kind: str | None = None
         self._video_started = False
         self._dispatch_lock = threading.Lock()
+        self.overlay_url: str | None = None  # annotated follow video (mav_agent/overlay.py)
+
+    @property
+    def rtsp_url(self) -> str | None:
+        return self._rtsp_url
 
     def under_dispatch_lock(self, fn: Callable[[], T]) -> T:
         with self._dispatch_lock:

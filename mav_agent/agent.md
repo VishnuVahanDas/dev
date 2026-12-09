@@ -315,6 +315,32 @@ and the A8 image orientation in FPV mode (section 4).
 - **GCS over Microhard:** decide the GCS laptop IP and the far radio's settings; set `gcs` Address in
   `orin.conf`. Not done yet: GCS failsafe policy (mav-agent sends no heartbeat), NAT internet, systemd units.
 - Follow gains were tuned in Gazebo. Expect retuning (`DroneVisualServoingController`) for the A8 FOV.
+- **`follow` behaviour changed 2026-12-09** (`tracker.py`).
+  - **Before:** it always flew forward at a constant 0.2 m/s. It also climbed or descended to centre the target vertically, which with a level camera means descending towards a person below.
+  - **Now:** altitude is always held, and it yaws to keep the target centred (0.001 rad/s per px, max 0.5).
+  - **Forward/back only with `keep_distance=true`.** It holds the box height at `target_size` (default 0.5 of the frame). Speed is 1.0 m/s per unit of height error, with a 0.05 deadband and a 0.5 m/s cap either way.
+  - It does not move forward when the box touches the top or bottom edge, or when the target is more than half a frame-width off centre.
+  - Default is yaw only, intended for the first outdoor flights.
+  - **Confirmation step (default `confirm=true`):**
+    1. `follow` locks on (Qwen box, then CSRT) and **sends no motion**. The state is CONFIRM.
+    2. The operator checks the box on the follow video.
+    3. `follow_confirm` starts motion. Before starting, it re-checks GUIDED, armed, and that the pilot hasn't taken over.
+    4. `stop` cancels. Without a confirmation, the wait expires after 20 s with nothing sent.
+    - `status` shows the follow state.
+    - `stop_motion` is sent only if motion was actually sent.
+    - `confirm=false` skips the step (SITL only).
+- **Follow video (overlay): `rtsp://192.168.144.30:8555/follow`**, H.264 640x360 at 15 fps.
+  - Verified on the Herelink ground unit (192.168.144.11), 2026-12-09.
+  - Shows the camera, plus:
+    - **CONFIRM:** a blinking yellow box with "CONFIRM TARGET: <query> (Ns)";
+    - **TRACKING:** a green box with the forward speed and yaw rate being sent;
+    - **ENDED:** a red banner with the reason, shown for 6 s;
+    - otherwise "mav-agent: idle".
+  - `mav_agent/overlay.py` renders the frames and starts `scripts/overlay_rtsp_server.py`. That helper runs on the system python, which has GstRtspServer (the venv doesn't). It uses the Jetson hardware H.264 encoder, with x264 as fallback, and sends a keyframe every 1 s.
+  - Frames are rendered and encoded only while a viewer is connected.
+  - The stream is view-only on all interfaces. The MCP control API stays on loopback.
+  - `mav-cli --overlay-port 0` disables it.
+  - Bench dry run on live A8 frames, with a recording backend and no FC: Qwen locked on in about 1 s, the CSRT tracker held for 40 s with 0 losses, and commands ran at about 11–12 per second (CPU CSRT, not the 30 Hz in the comments).
 
 ## 10. Safety notes
 
