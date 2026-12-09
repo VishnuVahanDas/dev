@@ -1,0 +1,27 @@
+# mav-agent MCP server on the Orin (A8 RTSP camera, FC via mavlink-router :14551). Loopback only (127.0.0.1:8765/mcp).
+# Install:  sudo cp config/systemd/mav-agent-mcp.service /etc/systemd/system/
+#           sudo systemctl daemon-reload && sudo systemctl enable --now mav-agent-mcp
+# Logs:     journalctl -u mav-agent-mcp -f
+# SKIP_GIMBAL=1: the A8 does NOT move at boot. Run `python3 scripts/siyi_gimbal.py lock-forward` before a mission.
+# Retries every 5 s until the camera answers ping (run_mcp_a8.sh exits if 192.168.144.25 is unreachable).
+[Unit]
+Description=mav-agent MCP server (A8 camera, FC via mavlink-router)
+Wants=network-online.target mav-agent-router.service
+After=network-online.target mav-agent-router.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=vyom
+Group=vyom
+WorkingDirectory=/home/vyom/Documents/dev/mav_agent
+Environment=SKIP_GIMBAL=1
+Environment=FC_CONNECTION=udpin:127.0.0.1:14551
+Environment=MCP_HOST=127.0.0.1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/vyom/Documents/dev/mav_agent/scripts/run_mcp_a8.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

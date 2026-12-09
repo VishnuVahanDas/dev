@@ -1,0 +1,9 @@
+torch==2.11.0
+torchvision==0.26.0
+opencv-contrib-python<=4.12.0
+numpy>=1.21.0,<2.0
+Pillow>=8.0.0
+
+lightglue @ git+https://github.com/snktshrma272/LightGlue.git
+
+pyproj>=3.0.0

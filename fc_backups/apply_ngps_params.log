@@ -1,0 +1,19 @@
+connected sysid 0; phase 1
+  SERIAL6_PROTOCOL   = 45  OK
+  VISO_TYPE          = 1  OK
+  EK3_SRC2_POSXY     = 6  OK
+  EK3_SRC2_VELXY     = 0  OK
+  EK3_SRC2_POSZ      = 1  OK
+  EK3_SRC2_VELZ      = 0  OK
+  EK3_SRC2_YAW       = 1  OK
+  RC8_OPTION         = 90  OK
+  SCR_ENABLE         = 1  OK
+  ATC_INPUT_TC       = 0.15  OK
+  EK3_SRC_OPTIONS    = 1  OK
+  lua upload: 0
+rebooting FC
+phase 2
+  VISO_DELAY_MS      = 250  OK
+  VISO_QUAL_MIN      = 0  OK
+statustext: []
+RESULT: ALL OK

@@ -1,0 +1,70 @@
+ngps_localization_node:
+  ros__parameters:
+    # Relative paths resolve against the installed share tree, then the package source
+    # dir, then the ngps_flight repo root. Absolute paths and ~ / $VARS also work and
+    # always win, so keep these workspace-relative rather than tied to one home dir.
+    reference_image_path: "ngps_config/tiff/osrf0/osrf.tif"
+    reference_max_edge: 4096
+    # camera_topic: "/camera/image_raw"
+    camera_topic: "/camera/image_raw/compressed"
+    camera_compressed: true
+    kernel_size: 900
+    kernel_max_size: 3000
+    kernel_grow_fill_ratio: 0.85
+    kernel_grow_factor: 1.25
+    initial_base_x: 5484
+    initial_base_y: 5383
+    match_threshold: 0.5
+    min_matches: 20
+    min_frame_inlier_ratio: 0.22
+    max_kernel_translation_step_px: 120.0
+    reject_degenerate_homography: true
+    kernel_rotation_use_rect_tilt: true
+    kernel_rotation_k: 0.35
+    kernel_rotation_max_step_deg: 3.0
+    kernel_rotation_deadband_deg: 0.5
+    kernel_rotation_rect_sign: 1.0
+    max_rotation_change: 30.0
+    rotation_std_threshold: 15.0
+    max_rotation_history: 10
+    enable_rotation_smoothing: true
+    enable_rotation_validation: true
+    frame_id: "map"
+    publish_match_pair: false
+    publish_match_pair_every_n: 10
+    debug_match_pair_topic: "ngps/match_pair"
+    enable_gpu: true
+    max_keypoints: 1024
+    camera_resize_scale: 1.0
+    inference_backend: "tensorrt"
+    # weights/ is not installed into share/, so this resolves against the package source dir.
+    tensorrt_engine_path: "weights/superpoint_lightglue_k1024_640x360_fp16.engine"
+    tensorrt_warmup: true
+
+    publish_ap_dds_tf: true
+    ap_dds_tf_topic: "/ap/tf"
+    dds_tf_median_window: 1
+    # /ap/tf stamp: host Unix wall clock (time.time_ns). If false, see dds_tf_use_ap_time.
+    dds_tf_use_unix_wall_time: true
+    dds_tf_use_ap_time: false
+    ap_time_topic: "/ap/time"
+
+    reference_min_lon: -122.08709739032994
+    reference_min_lat: 37.39480300691434
+    reference_max_lon: -122.07302115741979
+    reference_max_lat: 37.40598520512967
+    reference_altitude: 0.0
+    altitude_topic: "/ap/pose/filtered"
+    altitude_source: "pose"   # height above home; geopose altitude is AMSL
+    default_altitude_m: 10.0
+    mosaic_meters_per_pixel: 0.0
+    mosaic_meters_per_pixel_source_full_res: true
+    enable_global_coordinates: true
+    pixel_utm_map_path: ""
+    first_fix_min_matches: 45
+    first_fix_min_mean_score: 0.48
+    first_fix_min_inlier_ratio: 0.35
+    vps_pose_variance_base_m2: 4.0
+    # SITL camera: keep the map crop fixed-size rather than the flight camera's HFOV
+    # (camera.py), which is now the node default.
+    kernel_hfov_deg: 0.0

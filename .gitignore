@@ -1,0 +1,10 @@
+# Unmodified upstream clone: reinstall from https://github.com/mavlink-router/mavlink-router
+/mavlink-router/
+
+# Nested clones are synced by sync_repo.sh, which follows their own .gitignore files.
+# Their virtualenvs, caches and model weights (*.engine, *.onnx) are never committed.
+.venv/
+__pycache__/
+*.engine
+*.onnx
+.claude/settings.local.json

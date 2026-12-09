@@ -1,0 +1,22 @@
+# mavlink-router for the real vehicle: CubeOrange+ USB (if00) -> mav-agent udp :14551 + GCS 192.168.144.40:14550.
+# Install:  sudo cp config/systemd/mav-agent-router.service /etc/systemd/system/
+#           sudo systemctl daemon-reload && sudo systemctl enable --now mav-agent-router
+# Logs:     journalctl -u mav-agent-router -f
+# Restarts on its own after a USB drop / FC reboot (the router exits when the serial port goes away).
+[Unit]
+Description=mavlink-router (FC USB -> mav-agent + GCS)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=vyom
+Group=vyom
+SupplementaryGroups=dialout
+ExecStart=/home/vyom/Documents/dev/mav_agent/scripts/run_router.sh orin
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
