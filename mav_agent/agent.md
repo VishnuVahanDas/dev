@@ -131,10 +131,16 @@ static (ch8 1906 with `RC8_OPTION=4` RTL). User confirmed this channel setup is 
     - The old engine is kept as `weights/...engine.nov21-bak`.
     - Stop `qwen-vl` while building, for memory.
   - **ngps node (`NGPS_CAMERA=a8mini`) on 640x360 A8 frames** runs the full loop at about 1 Hz ("searching: matches 0", because there is no map). "no altitude data from /ap/pose/filtered" appears until the FC has a home position (indoors), and nothing goes to `/ap/tf`.
+  - **FC profiles** (`fc_backups/fc_profile.py show|prearm|gps|ngps`). Each switch takes a backup and reboots the FC; it refuses if the vehicle is armed.
+    - With the ngps setup, `VISO_TYPE=1` and no ngps data gives "PreArm: VisOdom: not healthy", which blocks arming.
+    - **gps** profile (`VISO_TYPE=0`, `RC6_OPTION=0`) is for mav-agent/GPS flights. It is active since 2026-12-09 16:35.
+    - **ngps** profile is `VISO_TYPE=1`, `RC6_OPTION=90` and `VISO_DELAY_MS=250`.
+  - **Button A test (2026-12-09):** ch6 low gives "Using EKF Source Set 1", and high gives "Using EKF Source Set 3", followed by "SRCFS: VisOdom unhealthy -> src1 GPS" within about 1 s. The switch and the Lua fallback work.
+    - However, A **rests HIGH** (1905) and goes low only while pressed. It must rest low, so make it a toggle or swap its values in the Herelink before any ngps flight.
+    - A STABILIZE also appeared at 16:33:00 with no ch6 change. Check that A no longer sends a mode.
   - **Open items:**
     - Make a map of the flying field.
     - Measure the `a8mini` HFOV, offsets and latency (they are provisional).
-    - Test the button A switch and fallback (needs the Herelink, with A as an RC toggle on ch6).
     - Optionally adapt the SITL + sat-cam stack to plain docker (it was written for distrobox) and move it off ports 14550/14551 and DDS domain 0.
 - ngps source switch: the old `apply_ngps_params.py` used `RC8_OPTION=90`. On drone 2 it is on RC6 (button A) instead, because ch8 is button C (GUIDED).
 `MNT1_TYPE` 8 -> 0 (2026-12-08, user-approved): the FC's Siyi driver forces LOCK/FOLLOW and streams targets,

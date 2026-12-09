@@ -42,6 +42,12 @@ Prepared 2026-12-09. The geofence stays **off** for this flight (team decision).
    **Do not go to the field until this works.** Without it no mav-agent command can be sent.
 2. Batteries charged (6S, about 25 V). Props and tools packed. Herelink charged.
 3. On the Herelink, the follow video is set to `rtsp://192.168.144.30:8555/follow`.
+4. **The FC is in the GPS profile** (no ngps input, button A does nothing). On the Orin:
+   ```
+   cd ~/Documents/dev/mav_agent
+   .venv/bin/python ~/Documents/dev/fc_backups/fc_profile.py show     # VISO_TYPE = 0, RC6_OPTION = 0
+   .venv/bin/python ~/Documents/dev/fc_backups/fc_profile.py gps      # only if not: backup + FC reboot
+   ```
 
 ## 1. Power-up checks at the field
 
