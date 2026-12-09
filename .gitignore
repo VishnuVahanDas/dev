@@ -9,3 +9,10 @@ __pycache__/
 *.engine.*
 *.onnx
 **/.claude/settings.local.json
+
+# ngps field maps and site configs: field location + imagery licensed for own use only (see
+# ngps_flight/docs/field_map_drone2.md). Name sites site_<field>.
+ngps_flight/ngps_config/tiff/site_*/
+ngps_flight/ngps_config/terrain/site_*/
+ngps_flight/ap_ngps_ros2/config/ngps_config_site_*.yaml
+ngps_flight/ap_ngps_ros2/config/fusion_site_*.yaml
