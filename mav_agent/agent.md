@@ -96,9 +96,17 @@ or the PM02D's I2C wired to the carrier's I2C port.
 so no mAh failsafes and no sag compensation (`BATT_FS_VOLTSRC=0`). `BATT_ARM_VOLT=22.8` (3.8 V/cell).
 RC (2026-12-08): receiver detected, 16 ch; sticks ch1-4 1102..1927, throttle rests at ~1515; ch5 875 and ch6-10
 static (ch8 1906 with `RC8_OPTION=4` RTL). User confirmed this channel setup is intended; left as is.
+**Herelink buttons (2026-12-09, user-approved, superseding the ch8 RTL setup):**
+- A (ch6), B (ch7), D (ch10) and Home send flight-mode commands over MAVLink: A = STABILIZE, B = ALT_HOLD, D = LOITER, Home = RTL. Their RC channels have no FC function.
+- C (ch8) changes ch8 (1048 / 1906). It is made into GUIDED by `FLTMODE_CH` 5 -> 8 with `FLTMODE1` = `FLTMODE6` = 4 (GUIDED): both ch8 positions select GUIDED, so every press works. Hold it about 0.5 s; ArduPilot debounces the mode switch.
+- `RC8_OPTION` 4 -> 0 (no more RTL on ch8). The ch5 slots are not used now (FLTMODE2 ALT_HOLD, 3 GUIDED, 4 LOITER, 5 RTL).
+- The FC now starts up in GUIDED. Stick arming is refused in GUIDED, so press A or D before a manual take-off.
+- Backups: `fc_backups/drone2_before_herelink_buttons_20261209_153602.param` and `drone2_before_button_c_ch8_20261209_154529.param`.
+- `RC9_OPTION=17` (AutoTune) is unchanged; which button drives ch9 is not yet known.
+- **Conflict for ngps:** `apply_ngps_params.py` sets `RC8_OPTION=90` (EKF source switch on ch8). On this drone ch8 is button C and the mode channel, so put the source switch on another channel before applying the ngps params.
 `MNT1_TYPE` 8 -> 0 (2026-12-08, user-approved): the FC's Siyi driver forces LOCK/FOLLOW and streams targets,
 which would override mav-agent's FPV lock-forward. A8 is now controlled only via the SIYI SDK (mav-agent/ngps).
-After reboots the FC has come up in RTL (ch8 high, `RC8_OPTION=4`): check the mode after power-up.
+Before 2026-12-09 the FC came up in RTL after reboots (ch8 high, `RC8_OPTION=4`). It now comes up in GUIDED (see the Herelink buttons above).
 Compass (2026-12-09): calibrated outdoors; `COMPASS_USE2=0` (internal AK09916 disagreed: "Compasses inconsistent").
 Only the external DroneCAN GPS compass (DEV_ID 96771) is used. Pre-arm then passes indoors in STABILIZE.
 Bench test 2026-12-09 (props off): mav-agent set_mode LOITER/ALT_HOLD/STABILIZE confirmed; arm refused indoors
