@@ -137,7 +137,8 @@ static (ch8 1906 with `RC8_OPTION=4` RTL). User confirmed this channel setup is 
     - **ngps** profile is `VISO_TYPE=1`, `RC6_OPTION=90` and `VISO_DELAY_MS=250`.
   - **Button A test (2026-12-09):** ch6 low gives "Using EKF Source Set 1", and high gives "Using EKF Source Set 3", followed by "SRCFS: VisOdom unhealthy -> src1 GPS" within about 1 s. The switch and the Lua fallback work.
     - However, A **rests HIGH** (1905) and goes low only while pressed. It must rest low, so make it a toggle or swap its values in the Herelink before any ngps flight.
-    - A STABILIZE also appeared at 16:33:00 with no ch6 change. Check that A no longer sends a mode.
+    - Re-check at 16:38: A **still sends STABILIZE** (LOITER -> STABILIZE, no ch6 change), so the Herelink A setting is still a flight-mode button.
+    - For mav-agent/GPS flights that is fine (`RC6_OPTION=0`). Before ngps flights, A must be an RC ch6 toggle with no mode, resting low.
   - **Open items:**
     - Make a map of the flying field.
     - Measure the `a8mini` HFOV, offsets and latency (they are provisional).
