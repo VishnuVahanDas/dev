@@ -15,7 +15,8 @@ Prepared 2026-12-09. The geofence stays **off** for this flight (team decision).
 | **D** | LOITER | Holds position. **First reaction to any problem.** |
 | **Home** | RTL | Climbs to 15 m and flies back to the take-off point |
 | **B** | ALT_HOLD | Manual, holds altitude only (no GPS needed) |
-| **A** | STABILIZE | Full manual. (Later becomes the GPS/ngps switch; in the GPS profile ch6 has no FC function.) |
+| **A** | STABILIZE | Full manual |
+| **Wheel** (ch11) | *GPS / ngps switch* | Not used in this test (GPS profile: the FC ignores it and says "wheel up ignored: gps profile") |
 | **C** (hold ½ s) | GUIDED | Gives control **back** to mav-agent |
 
 - Pressing A, B, D or Home **locks mav-agent out at once**: it refuses all commands until C is pressed.
@@ -45,7 +46,7 @@ Prepared 2026-12-09. The geofence stays **off** for this flight (team decision).
 4. **The FC is in the GPS profile** (no ngps input, button A does nothing). On the Orin:
    ```
    cd ~/Documents/dev/mav_agent
-   .venv/bin/python ~/Documents/dev/fc_backups/fc_profile.py show     # VISO_TYPE = 0, RC6_OPTION = 0
+   .venv/bin/python ~/Documents/dev/fc_backups/fc_profile.py show     # VISO_TYPE = 0 (gps profile)
    .venv/bin/python ~/Documents/dev/fc_backups/fc_profile.py gps      # only if not: backup + FC reboot
    ```
 

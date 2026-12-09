@@ -8,8 +8,11 @@
 
 gps : VISO_TYPE=0 (no vision input, no "VisOdom not healthy" pre-arm), RC6_OPTION=0 (button A
       does nothing). The FC behaves as before the ngps setup.
-ngps: VISO_TYPE=1, RC6_OPTION=90 (button A = EKF source switch: low GPS / high ngps),
-      then VISO_DELAY_MS=250 after the reboot (VISO_* sub-params exist only with VISO_TYPE set).
+ngps: VISO_TYPE=1, then VISO_DELAY_MS=250 after the reboot (VISO_* sub-params exist only with
+      VISO_TYPE set). GPS/ngps is selected with the Herelink WHEEL (ch11, spring-centred) through
+      srcfs_gps_fallback.lua (SRCFS_SW_CH=11): flick up = ngps (only if vision is healthy),
+      flick down = GPS. Button A stays STABILIZE (RC6_OPTION=0 in both profiles): A could not be
+      set as a ch6 toggle on this Herelink.
 Unchanged in both: DDS on USB if02 (SERIAL6_PROTOCOL=45), EK3_SRC2/3 (ExtNav), SCR_ENABLE=1 and
 srcfs_gps_fallback.lua (idle while source set 1 is active).
 
@@ -24,10 +27,10 @@ from pymavlink import mavutil
 URL = "udpin:127.0.0.1:14552"
 BACKUP_DIR = "/home/vyom/Documents/dev/fc_backups/"
 PROFILES = {
-    "gps": ({"VISO_TYPE": 0, "RC6_OPTION": 0}, {}),
-    "ngps": ({"VISO_TYPE": 1, "RC6_OPTION": 90}, {"VISO_DELAY_MS": 250}),
+    "gps": ({"VISO_TYPE": 0, "RC6_OPTION": 0}, {"SRCFS_SW_CH": 11}),
+    "ngps": ({"VISO_TYPE": 1, "RC6_OPTION": 0}, {"VISO_DELAY_MS": 250, "SRCFS_SW_CH": 11}),
 }
-SHOW = ["VISO_TYPE", "VISO_DELAY_MS", "RC6_OPTION", "SERIAL6_PROTOCOL", "EK3_SRC1_POSXY",
+SHOW = ["VISO_TYPE", "VISO_DELAY_MS", "RC6_OPTION", "RC11_OPTION", "SRCFS_SW_CH", "SERIAL6_PROTOCOL", "EK3_SRC1_POSXY",
         "EK3_SRC2_POSXY", "EK3_SRC3_POSXY", "SCR_ENABLE", "SRCFS_ENABLE"]
 
 

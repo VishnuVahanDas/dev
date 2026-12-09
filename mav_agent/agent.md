@@ -98,11 +98,13 @@ RC (2026-12-08): receiver detected, 16 ch; sticks ch1-4 1102..1927, throttle res
 static (ch8 1906 with `RC8_OPTION=4` RTL). User confirmed this channel setup is intended; left as is.
 **Herelink buttons (2026-12-09, user-approved, superseding the ch8 RTL setup):**
 - B (ch7), D (ch10) and Home send flight-mode commands over MAVLink: B = ALT_HOLD, D = LOITER, Home = RTL. Their RC channels have no FC function.
-- **A (ch6) = GPS / ngps source switch** since 2026-12-09 (user decision; was STABILIZE).
-  - `RC6_OPTION=90`: low = EKF source set 1 (GPS); high = set 3, which mirrors set 2 (ExtNav = ngps).
-  - It must be an RC toggle on ch6 in the Herelink, with no flight-mode command.
-  - **Keep A low (GPS) for everything except ngps tests.**
-  - There is no STABILIZE button now. B (ALT_HOLD) is the manual mode that works without GPS.
+- **A (ch6) = STABILIZE** (a Herelink flight-mode button). It could not be set as an RC toggle on this Herelink; `RC6_OPTION=0`.
+- **GPS / ngps source switch = the Herelink WHEEL (ch11, spring-centred: rests at 1515, up 1927, down about 1100)** since 2026-12-09.
+  - It is handled in `srcfs_gps_fallback.lua` (`SRCFS_SW_CH=11`, `SW_HI=1800`, `SW_LO=1250`), not by an RCx_OPTION, because a spring-centred input cannot latch an RC switch option.
+  - **Flick up**: ngps (EKF source set 2), only in the ngps profile and only if vision is healthy, otherwise "wheel up ignored: ...".
+  - **Flick down**: GPS. It latches, and the FC boots on GPS.
+  - The automatic GPS fallback is unchanged.
+  - Bench-tested 2026-12-09 in the ngps profile: wheel down gives "already on GPS", wheel up gives "ignored: vision unhealthy". The switch to ngps itself was checked in a Lua simulation with mocked bindings.
 - C (ch8) changes ch8 (1048 / 1906). It is made into GUIDED by `FLTMODE_CH` 5 -> 8 with `FLTMODE1` = `FLTMODE6` = 4 (GUIDED): both ch8 positions select GUIDED, so every press works. Hold it about 0.5 s; ArduPilot debounces the mode switch.
 - `RC8_OPTION` 4 -> 0 (no more RTL on ch8). The ch5 slots are not used now (FLTMODE2 ALT_HOLD, 3 GUIDED, 4 LOITER, 5 RTL).
 - The FC now starts up in GUIDED. Stick arming is refused in GUIDED, so press D (or B) before a manual take-off.
@@ -116,7 +118,7 @@ static (ch8 1906 with `RC8_OPTION=4` RTL). User confirmed this channel setup is 
 - Field test checklist: commands go through `scripts/mav.sh <skill> key=value` over SSH on the Orin (calls the local MCP server).
 - **ngps on drone 2: bench, 2026-12-09.**
   - **FC:** `fc_backups/apply_ngps_params_drone2.py` (user-approved).
-    - Settings: `SERIAL6_PROTOCOL=45` (DDS on USB if02), `VISO_TYPE=1`, `EK3_SRC2/3_POSXY=6`, `EK3_SRC2/3_YAW=1`, `RC6_OPTION=90`, `SCR_ENABLE=1`, `VISO_DELAY_MS=250`.
+    - Settings: `SERIAL6_PROTOCOL=45` (DDS on USB if02), `VISO_TYPE=1`, `EK3_SRC2/3_POSXY=6`, `EK3_SRC2/3_YAW=1`, `RC6_OPTION=90` (later 0, see the wheel), `SCR_ENABLE=1`, `VISO_DELAY_MS=250`.
     - `srcfs_gps_fallback.lua` is running (`SRCFS_*` present).
     - `ATC_INPUT_TC` and `EK3_SRC_OPTIONS` were left at drone 2's own values.
     - Backup: `drone2_before_ngps_20261209_161134.param`.
@@ -134,16 +136,14 @@ static (ch8 1906 with `RC8_OPTION=4` RTL). User confirmed this channel setup is 
   - **FC profiles** (`fc_backups/fc_profile.py show|prearm|gps|ngps`). Each switch takes a backup and reboots the FC; it refuses if the vehicle is armed.
     - With the ngps setup, `VISO_TYPE=1` and no ngps data gives "PreArm: VisOdom: not healthy", which blocks arming.
     - **gps** profile (`VISO_TYPE=0`, `RC6_OPTION=0`) is for mav-agent/GPS flights. It is active since 2026-12-09 16:35.
-    - **ngps** profile is `VISO_TYPE=1`, `RC6_OPTION=90` and `VISO_DELAY_MS=250`.
-  - **Button A test (2026-12-09):** ch6 low gives "Using EKF Source Set 1", and high gives "Using EKF Source Set 3", followed by "SRCFS: VisOdom unhealthy -> src1 GPS" within about 1 s. The switch and the Lua fallback work.
-    - However, A **rests HIGH** (1905) and goes low only while pressed. It must rest low, so make it a toggle or swap its values in the Herelink before any ngps flight.
-    - Re-check at 16:38: A **still sends STABILIZE** (LOITER -> STABILIZE, no ch6 change), so the Herelink A setting is still a flight-mode button.
-    - For mav-agent/GPS flights that is fine (`RC6_OPTION=0`). Before ngps flights, A must be an RC ch6 toggle with no mode, resting low.
+    - **ngps** profile is `VISO_TYPE=1` and `VISO_DELAY_MS=250`. Both profiles set `RC6_OPTION=0` and `SRCFS_SW_CH=11`.
+  - The button A ch6 test (history): ch6 low/high gave "Using EKF Source Set 1/3", and the Lua fallback returned to GPS within about 1 s.
+    - A rested HIGH and still sent STABILIZE, so the switch moved to the wheel; see above.
   - **Open items:**
     - Make a map of the flying field.
     - Measure the `a8mini` HFOV, offsets and latency (they are provisional).
     - Optionally adapt the SITL + sat-cam stack to plain docker (it was written for distrobox) and move it off ports 14550/14551 and DDS domain 0.
-- ngps source switch: the old `apply_ngps_params.py` used `RC8_OPTION=90`. On drone 2 it is on RC6 (button A) instead, because ch8 is button C (GUIDED).
+- ngps source switch: the old `apply_ngps_params.py` used `RC8_OPTION=90`. On drone 2 it is the wheel (ch11) through the Lua script, because ch8 is button C (GUIDED) and A could not toggle ch6.
 `MNT1_TYPE` 8 -> 0 (2026-12-08, user-approved): the FC's Siyi driver forces LOCK/FOLLOW and streams targets,
 which would override mav-agent's FPV lock-forward. A8 is now controlled only via the SIYI SDK (mav-agent/ngps).
 Before 2026-12-09 the FC came up in RTL after reboots (ch8 high, `RC8_OPTION=4`). It now comes up in GUIDED (see the Herelink buttons above).
