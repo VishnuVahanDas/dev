@@ -27,6 +27,7 @@ elif [[ -z "${FC_CONNECTION:-}" ]]; then
   FC_CONNECTION="${FC_DEV},115200"   # baud is ignored by USB CDC but pymavlink wants one
 fi
 QWEN_URL="${QWEN_URL:-}"            # empty -> code default (defaults.py QWEN_DEFAULT_BASE_URL)
+QWEN_MODEL="${QWEN_MODEL:-}"        # empty -> code default; the Orin's llama-server answers to any name
 QWEN_API="${QWEN_API:-local}"       # local | remote (remote needs ALIBABA_API_KEY)
 MCP_HOST="${MCP_HOST:-127.0.0.1}"   # 0.0.0.0 exposes vehicle control to the LAN
 SKIP_GIMBAL="${SKIP_GIMBAL:-0}"
@@ -44,6 +45,7 @@ fi
 args=(--mcp --mcp-host "$MCP_HOST" --connection "$FC_CONNECTION"
       --image-source rtsp --rtsp "$RTSP_URL" --qwen-api "$QWEN_API")
 [[ -n "$QWEN_URL" ]] && args+=(--qwen-base-url "$QWEN_URL")
+[[ -n "$QWEN_MODEL" ]] && args+=(--qwen-model "$QWEN_MODEL")
 
 echo "mav-cli ${args[*]}"
 exec "$REPO/.venv/bin/mav-cli" "${args[@]}"

@@ -294,9 +294,20 @@ and the A8 image orientation in FPV mode (section 4).
 
 ## 9. Open items
 
-- **Qwen-VL endpoint: deferred** (no API/host yet as of 2026-11-21). `describe`/`follow` fail until
-  one exists. Options: a vLLM GPU host (`QWEN_URL=...`), DashScope (`QWEN_API=remote` +
-  `ALIBABA_API_KEY`), or a Jetson vLLM build with a non-NVFP4 Qwen2.5-VL on the Orin.
+- **Qwen-VL: on the Orin since 2026-12-09.**
+  - Model: Qwen2.5-VL-3B-Instruct Q4_K_M with the f16 mmproj, in `~/models/qwen2.5-vl-3b/`.
+  - Server: llama.cpp `llama-server`, built at `~/llama.cpp/build` with CUDA sm_87.
+  - Service: `qwen-vl` (`config/systemd/qwen-vl.service`), enabled at boot, on `127.0.0.1:8080/v1`. It uses about 3.5 GB of RAM.
+  - `mav-agent-mcp` sets `QWEN_URL=http://127.0.0.1:8080/v1` and `QWEN_MODEL=qwen2.5-vl-3b`.
+  - Measured speed on 640x360 frames: a bbox in about 2–4 s; `describe` in about 7 s for a full scene and about 2 s for a short question.
+  - Bbox accuracy: within about 5 px on a synthetic scene. On the live A8 frame, the person and monitor boxes were correct.
+  - **Prompt and parser change** (`qwen_bbox.py`):
+    - The old "return {'bbox':...} or None" prompt made the 3B model answer `None` even for obvious objects.
+    - It now uses Qwen2.5-VL's native grounding prompt ("Locate the X ..., output its bbox coordinates using JSON format").
+    - The parser accepts `[{"bbox_2d": [...]}]` (fenced or not), `{"bbox": [...]}` and single quotes.
+    - The coordinates are pixels of the frame sent. Qwen3-VL would answer on a 0–1000 scale, so the code would need to scale them if the model changes.
+  - **Limitation:** the 3B model can invent a box for an absent object. Asked for "drone" with none in view, it boxed a desk device. Check the `follow` log line ("Qwen bbox query=... xyxy=...") before trusting a lock.
+  - Alternatives: a bigger model on a GPU host (`QWEN_URL=...`), or DashScope (`QWEN_API=remote` + `ALIBABA_API_KEY`).
 - **A8:** done 2026-12-07: stream, `lock-forward` (FPV, centered within 1 deg) and upright image verified.
   Drone 2 (2026-12-09): `lock-forward` gives yaw 0.0 / pitch 0.0 / roll 0.1, with no yaw offset needed.
   Before this, the gimbal ignored every angle/center command, and its rest yaw changed with each power cycle.

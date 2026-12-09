@@ -1,3 +1,4 @@
+import ast
 import base64
 import json
 import os
@@ -98,11 +99,13 @@ def get_bbox_from_qwen_frame(
     base_url=None,
     qwen_api: str = QWEN_API,
 ):
+    # Qwen2.5-VL's native grounding prompt. It answers with [{"bbox_2d": [x1, y1, x2, y2], ...}]
+    # in pixels of the image sent, or plain text ("There are none.") when the object is absent.
+    # The older "return {'bbox': ...} or None" prompt made the 3B model answer None even for an
+    # obvious object.
     prompt = (
-        f"Look at this image and find the {object_name or 'most prominent object'}. "
-        "Return ONLY a JSON object with format: {'name': 'object_name', 'bbox': [x1, y1, x2, y2]} "
-        "where x1,y1 is the top-left and x2,y2 is the bottom-right corner of the bounding box. "
-        "If not found, return None."
+        f"Locate the {object_name or 'most prominent object'} in the image, "
+        "output its bbox coordinates using JSON format."
     )
     text = _qwen_vision_chat(
         frame,
@@ -118,14 +121,33 @@ def get_bbox_from_qwen_frame(
 
 
 def _parse_bbox_json(response):
-    try:
-        start_idx = response.find("{")
-        end_idx = response.rfind("}") + 1
-        if start_idx >= 0 and end_idx > start_idx:
-            result = json.loads(response[start_idx:end_idx])
-            if "bbox" in result and len(result["bbox"]) == 4:
-                bb = result["bbox"]
-                return (float(bb[0]), float(bb[1]), float(bb[2]), float(bb[3]))
-    except Exception:
-        pass
+    """First box in a Qwen reply, as (x1, y1, x2, y2), or None.
+
+    Accepts the native Qwen2.5-VL list ([{"bbox_2d": [...], "label": ...}], often in a ```json
+    fence), a single {"bbox": [...]} / {"bbox_2d": [...]} object, and Python-style single quotes.
+    """
+    if not response:
+        return None
+    for open_ch, close_ch in (("[", "]"), ("{", "}")):
+        start, end = response.find(open_ch), response.rfind(close_ch) + 1
+        if start < 0 or end <= start:
+            continue
+        snippet = response[start:end]
+        try:
+            data = json.loads(snippet)
+        except ValueError:
+            try:
+                data = ast.literal_eval(snippet)
+            except (ValueError, SyntaxError):
+                continue
+        items = data if isinstance(data, list) else [data]
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            bb = item.get("bbox_2d", item.get("bbox"))
+            if isinstance(bb, (list, tuple)) and len(bb) == 4:
+                try:
+                    return tuple(float(v) for v in bb)
+                except (TypeError, ValueError):
+                    continue
     return None
