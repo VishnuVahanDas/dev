@@ -146,7 +146,7 @@ def render(frame: np.ndarray | None, view, now: float | None = None) -> np.ndarr
 class OverlayStreamer:
     """Runs the RTSP helper and feeds it annotated frames while someone is watching."""
 
-    def __init__(self, session: DroneSession, port: int, *, fps: int = 15, path: str = "/follow"):
+    def __init__(self, session: DroneSession, port: int, *, fps: int = 30, path: str = "/follow"):
         self._session = session
         self._port = port
         self._fps = fps
@@ -219,8 +219,23 @@ class OverlayStreamer:
             except (OSError, subprocess.TimeoutExpired):
                 proc.kill()
 
+    def _next_frame(self, last_seq: int) -> tuple[int, np.ndarray | None]:
+        """Newest camera frame, as soon as it arrives (lowest delay). Always the live camera,
+        never the tracker's older frame: the box is drawn from the latest tracker result."""
+        self._session.start_video()
+        fs = self._session.get_frame_source()
+        wait = getattr(fs, "wait_frame", None)
+        if callable(wait):
+            got = wait(last_seq, 0.25)
+            if got is not None:
+                return got
+            return last_seq, None  # no new frame in 0.25 s: the server repeats the last one
+        self._stop.wait(1.0 / self._fps)  # sources without wait_frame: fixed rate
+        return last_seq, self._session.get_frame()
+
     def _run(self) -> None:
-        period = 1.0 / self._fps
+        min_period = 1.0 / self._fps
+        last_seq, last_sent = 0, 0.0
         while not self._stop.is_set():
             if self._proc is None or self._proc.poll() is not None:
                 self._kill()
@@ -230,16 +245,19 @@ class OverlayStreamer:
             if self._clients <= 0:
                 self._stop.wait(0.2)
                 continue
-            t0 = time.time()
             try:
+                last_seq, frame = self._next_frame(last_seq)
+                t0 = time.time()
+                if frame is None and t0 - last_sent < 0.5:
+                    continue  # stream still fresh; don't redraw "NO CAMERA FRAME" over a pause
+                if t0 - last_sent < min_period:
+                    self._stop.wait(min_period - (t0 - last_sent))  # cap at fps
+                    t0 = time.time()
                 view = self._session.get_tracker().view()
-                frame = view.frame if view.state in ("CONFIRM", "TRACKING") else None
-                if frame is None:
-                    self._session.start_video()
-                    frame = self._session.get_frame()
                 img = render(frame, view, t0)
                 assert self._proc is not None and self._proc.stdin is not None
                 self._proc.stdin.write(img.tobytes())
+                last_sent = t0
             except (BrokenPipeError, OSError):
                 logger.warning("overlay: RTSP helper exited; restarting")
                 self._kill()
@@ -247,4 +265,4 @@ class OverlayStreamer:
                 continue
             except Exception:
                 logger.exception("overlay: render failed")
-            self._stop.wait(max(0.0, period - (time.time() - t0)))
+                self._stop.wait(0.1)

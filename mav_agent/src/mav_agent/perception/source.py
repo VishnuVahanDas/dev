@@ -40,6 +40,12 @@ class RtspFrameSource:
             return None
         return self._stream.get_frame()
 
+    def wait_frame(self, after_seq: int, timeout: float) -> tuple[int, np.ndarray] | None:
+        """Newest frame once it is newer than after_seq (no copy, read only), else None."""
+        if self._stream is None:
+            return None
+        return self._stream.wait_frame(after_seq, timeout)
+
 
 class RosFrameSource:
     def __init__(self, topic: str) -> None:

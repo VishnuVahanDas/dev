@@ -35,7 +35,7 @@ See "Tilted camera" in section 9.
 | `skills/{flight,vision,meta}.py` | Built-in skills. Third-party skills: entry point group `mav_agent.skills` |
 | `control/mavlink_backend.py` | pymavlink backend: GUIDED, arm, takeoff, SET_POSITION_TARGET_LOCAL_NED, params, telemetry |
 | `control/ros2_backend.py` | ArduPilot DDS backend: **stub, incomplete** per README |
-| `perception/{udp,rtsp,source}.py` | Frame sources: UDP RTP/H264 via `gst-launch` (scaled 640x360), RTSP via OpenCV/FFmpeg, ROS topic |
+| `perception/{udp,rtsp,source}.py` | Frame sources: UDP RTP/H264 via `gst-launch` (scaled 640x360), RTSP via GStreamer hardware decode (OpenCV/FFmpeg fallback), ROS topic |
 | `tracker.py` | `FollowController`: Qwen bbox -> CSRT -> ~30 Hz velocity + yaw-rate setpoints |
 | `geo.py` | Target's estimated ground position (distance, bearing, lat/lon) from the box; display only |
 | `qwen_bbox.py` | Qwen-VL calls (bbox JSON parse, scene description) |
@@ -53,7 +53,7 @@ Skill args are always strings at dispatch time. Empty or omitted args mean "use 
   (`/usr/bin/python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"`).
   The shell's default `python3` is `~/venv-ardupilot` (MAVProxy etc.). Don't install mav-agent there.
 - System GStreamer has everything the UDP path needs (`avdec_h264`, `rtph264depay`, `h264parse`,
-  plus Jetson `nvv4l2decoder`). The pip OpenCV (5.1, contrib, headless) has FFmpeg for RTSP and CSRT.
+  plus Jetson `nvv4l2decoder`, used for the RTSP camera). The pip OpenCV (5.1, contrib, headless) has FFmpeg (RTSP fallback) and CSRT.
 - Claude Code MCP: the repo's `.mcp.json` registers `mav-agent` at `http://127.0.0.1:8765/mcp`.
   `.claude/settings.local.json` (git-excluded) pre-approves it. On first `claude` run in this
   folder you still accept the folder-trust prompt once, then `/mcp` should show it connected.
@@ -406,7 +406,22 @@ and the A8 image orientation in FPV mode (section 4).
   horizon, or beyond 200 m. Error sources: altitude above the target's ground (home-relative baro), flat ground,
   HFOV, and in FPV mode the body's own pitch/roll. Live check 2026-12-11: cache 0.1 s old, heading 121 deg.
   Unit tests: `tests/test_geo.py`.
-- **Follow video (overlay): `rtsp://192.168.144.30:8555/follow`**, H.264 640x360 at 15 fps.
+- **Low-delay video (2026-12-11, user request: "real time, no delay, quality not a concern").**
+  - Measured as gimbal pitch step -> first changed frame at a viewer of `:8555/follow` on the Orin:
+    **519 ms before, ~200 ms after** (the A8's own motor + encode is ~175 ms of that), 25 fps.
+  - Camera input (`perception/rtsp.py`): GStreamer `rtspsrc latency=0` -> `parsebin` -> `nvv4l2decoder disable-dpb`
+    -> `nvvidconv` 640x360 (hardware), instead of OpenCV/FFmpeg software decode (~320 ms more delay, 56% of a core).
+    Falls back to OpenCV if `nvv4l2decoder` is missing or gives no frame in 8 s; restarts if the pipeline exits.
+    The follow tracker reads these frames too, so control sees the camera sooner as well.
+  - Overlay (`overlay.py`): draws on the **newest camera frame** the moment it arrives (`wait_frame`), max 30 fps;
+    the box comes from the latest tracker result (it may trail the person by one tracker step, ~90 ms).
+    Before, it re-sent the tracker's last processed frame at 15 fps.
+  - Server (`scripts/overlay_rtsp_server.py`): frames are pushed to the encoder on arrival (appsrc keeps 1 buffer,
+    drops older); the last frame is repeated every 0.2 s only during pauses. Before, the encoder pulled
+    duplicates as fast as it could (~130-180 frames/s). nvv4l2h264enc: no B-frames, poc-type 2, small VBV,
+    1 Mbps, IDR every 30 frames. Server alone: 62 -> 16 ms median (stamp probe). Tests: `tests/test_rtsp_stream.py`.
+  - Not controllable here: the Herelink player's own buffer and the radio link.
+- **Follow video (overlay): `rtsp://192.168.144.30:8555/follow`**, H.264 640x360 at up to 30 fps (camera: 25).
   - Verified on the Herelink ground unit (192.168.144.11), 2026-12-09.
   - Shows the camera, plus:
     - **CONFIRM:** a blinking yellow box with "CONFIRM TARGET: <query> (Ns)";
