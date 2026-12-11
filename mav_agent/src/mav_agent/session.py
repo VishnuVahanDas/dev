@@ -10,7 +10,12 @@ import numpy as np
 
 from mav_agent.control.config import ControlConfig, build_control, resolve_perception_source
 from mav_agent.control.protocol import FlightBackend
-from mav_agent.defaults import DEFAULT_CONNECTION, DEFAULT_QWEN_MODEL, QWEN_API
+from mav_agent.defaults import (
+    DEFAULT_CAMERA_HFOV_DEG,
+    DEFAULT_CONNECTION,
+    DEFAULT_QWEN_MODEL,
+    QWEN_API,
+)
 from mav_agent.perception.source import FrameSource, build_frame_source
 from mav_agent.tracker import FollowController
 
@@ -40,6 +45,7 @@ class DroneSession:
         control_config: ControlConfig | None = None,
         camera_pitch_deg: float = 0.0,
         gimbal_ip: str | None = None,
+        camera_hfov_deg: float = DEFAULT_CAMERA_HFOV_DEG,
     ) -> None:
         cfg = control_config or ControlConfig(connection_string=connection_string)
         self._config = cfg
@@ -51,6 +57,7 @@ class DroneSession:
         self._api_key = api_key
         self._camera_pitch_deg = camera_pitch_deg  # deg, negative = down (follow's control law)
         self._gimbal_ip = gimbal_ip  # SIYI SDK, read only: follow checks the pitch against it
+        self._camera_hfov_deg = camera_hfov_deg  # target ground position (display only)
         self._tracker: FollowController | None = None
         self._frame_source: FrameSource | None = None
         self._perception_kind: str | None = None
@@ -153,6 +160,7 @@ class DroneSession:
                 api_key=vision.api_key,
                 camera_pitch_deg=self._camera_pitch_deg,
                 gimbal_ip=self._gimbal_ip,
+                camera_hfov_deg=self._camera_hfov_deg,
             )
         return self._tracker
 

@@ -17,6 +17,7 @@ import mav_agent.skills  # noqa: F401  # registers built-in skills via package _
 from mav_agent.control.config import ControlConfig, PerceptionConfig
 from mav_agent.defaults import (
     DEFAULT_BACKEND,
+    DEFAULT_CAMERA_HFOV_DEG,
     DEFAULT_CONNECTION,
     DEFAULT_IMAGE_SOURCE,
     DEFAULT_MAV_SOURCE_COMPONENT,
@@ -320,7 +321,17 @@ def main() -> None:
         help="SIYI gimbal IP (SDK UDP 37260). follow then reads its pitch and refuses on a "
         "mismatch with --camera-pitch. Read only; it never moves the gimbal. Default: no check",
     )
+    p.add_argument(
+        "--camera-hfov",
+        type=float,
+        default=DEFAULT_CAMERA_HFOV_DEG,
+        help="Horizontal field of view of the camera frame in deg (default "
+        f"{DEFAULT_CAMERA_HFOV_DEG:g}, A8 mini spec). Only for showing the target's estimated "
+        "ground position; not used for control",
+    )
     args = p.parse_args()
+    if not 10.0 <= args.camera_hfov <= 170.0:
+        p.error("--camera-hfov must be between 10 and 170 deg")
     if not -90.0 <= args.camera_pitch <= 0.0:
         p.error("--camera-pitch must be between -90 and 0 (negative = down)")
     control_config = _build_control_config(args)
@@ -332,6 +343,7 @@ def main() -> None:
         control_config=control_config,
         camera_pitch_deg=args.camera_pitch,
         gimbal_ip=args.gimbal_ip or None,
+        camera_hfov_deg=args.camera_hfov,
     )
 
     if args.mcp:

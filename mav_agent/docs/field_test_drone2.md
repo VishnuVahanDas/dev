@@ -140,6 +140,9 @@ scripts/mav.sh follow query="person in <colour> shirt"
 ```
 
 1. Herelink shows a **yellow blinking box** with "CONFIRM TARGET" and a countdown. The drone does **not** move yet.
+   The bottom line shows the **estimated target position**: "target 3.1 m, brg 131  26.72..., 78.81..." (distance
+   from the drone, compass bearing, lat/lon). It is an estimate from the camera angle and altitude, for display
+   only. Pace out the real distance once and note both (the camera's field of view is not yet calibrated).
 2. **Right person?** Run `scripts/mav.sh follow_confirm`. The box turns **green**, and the person walks slowly left and right. Expected: the drone **turns** to keep them centred. No forward motion, no height change.
 3. **Wrong person?** Run `scripts/mav.sh stop` and try a more specific description.
 4. Not confirmed within 20 s: it cancels by itself and nothing is sent.
@@ -185,6 +188,8 @@ After the flight, copy the FC log (SD card, or download it in Mission Planner) a
 - Follow video on the Herelink shows:
   - **yellow**: waiting for confirmation;
   - **green**: following, with the speed and yaw being sent;
+  - bottom line: estimated target distance, bearing and lat/lon (white ring = the feet point it is measured from;
+    no line below 1.5 m altitude). Also in `scripts/mav.sh status`;
   - **red**: follow ended, with the reason.
 - Video URL: `rtsp://192.168.144.30:8555/follow`. It can also be opened on the laptop (e.g. VLC) as a second view.
 - Setup details are in `mav_agent/agent.md`.

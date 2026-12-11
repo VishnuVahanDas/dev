@@ -75,6 +75,8 @@ class MavlinkBackend:
         self.mavlink = None
         self.connected = False
         self._telemetry_stream_hz: float | None = None
+        # Latest vehicle GLOBAL_POSITION_INT, cached by _on_message: (receive time, msg).
+        self._last_global: tuple[float, object] | None = None
         self._reset_authority()
 
     def _reset_authority(self) -> None:
@@ -143,6 +145,11 @@ class MavlinkBackend:
 
     def _on_message(self, _conn, msg) -> None:
         """pymavlink hook: runs for every received message, in arrival order."""
+        if msg.get_type() == "GLOBAL_POSITION_INT":
+            target = getattr(self.mavlink, "target_system", None)
+            if msg.get_srcSystem() == target and msg.get_srcComponent() == 1:
+                self._last_global = (time.time(), msg)
+            return
         if msg.get_type() != "HEARTBEAT" or not self._is_autopilot_heartbeat(msg):
             return
         mode = COPTER_MODE_BY_NUMBER.get(msg.custom_mode, f"MODE_{msg.custom_mode}")
@@ -245,6 +252,26 @@ class MavlinkBackend:
             mavutil.mavlink.MAV_RESULT_ACCEPTED,
             mavutil.mavlink.MAV_RESULT_IN_PROGRESS,
         )
+
+    def latest_position(self, max_age: float = 2.0) -> dict[str, float | None] | None:
+        """Last streamed position without blocking or reading the link: lat, lon (deg),
+        alt_rel_m, heading_deg, age_s. None if nothing from the vehicle within max_age s.
+        Fresh while some loop polls the link (the follow loop does, every frame)."""
+        last = self._last_global
+        if last is None:
+            return None
+        t, msg = last
+        age = time.time() - t
+        if age > max_age:
+            return None
+        hdg = None if msg.hdg == 65535 else msg.hdg / 100.0
+        return {
+            "lat": msg.lat / 1e7,
+            "lon": msg.lon / 1e7,
+            "alt_rel_m": msg.relative_alt / 1000.0,
+            "heading_deg": hdg,
+            "age_s": age,
+        }
 
     def ensure_telemetry_streams(self, rate_hz: float = DEFAULT_TELEMETRY_HZ) -> bool:
         """Stream GLOBAL_POSITION_INT, LOCAL_POSITION_NED, and ATTITUDE from the autopilot."""

@@ -37,6 +37,7 @@ See "Tilted camera" in section 9.
 | `control/ros2_backend.py` | ArduPilot DDS backend: **stub, incomplete** per README |
 | `perception/{udp,rtsp,source}.py` | Frame sources: UDP RTP/H264 via `gst-launch` (scaled 640x360), RTSP via OpenCV/FFmpeg, ROS topic |
 | `tracker.py` | `FollowController`: Qwen bbox -> CSRT -> ~30 Hz velocity + yaw-rate setpoints |
+| `geo.py` | Target's estimated ground position (distance, bearing, lat/lon) from the box; display only |
 | `qwen_bbox.py` | Qwen-VL calls (bbox JSON parse, scene description) |
 | `agent_langchain.py` | LangGraph ReAct agent over the skill registry (system prompt lives here) |
 | `config/mavlink-router/{orin,sitl}.conf` | mavlink-router layouts: FC (or SITL) -> mav-agent udp 14551 + GCS udp 14550 |
@@ -395,6 +396,16 @@ and the A8 image orientation in FPV mode (section 4).
     does not answer (a tilted law with a level camera would back off forever). Forward: refuses only if tilted > 20 deg.
   - Bench 2026-12-11 on drone 2's A8: `tilt --pitch -45` -> follow mode, pitch -44.9; the check passed for -45 and refused
     for -30 and 0. Unit tests: `tests/test_camera_tilt.py` (control law, check, SIYI reader vs a fake gimbal). Not flown yet.
+- **Target ground position (2026-12-11, display only, never used for control).** `geo.py` casts the box's bottom
+  centre (feet) through a pinhole camera at `--camera-pitch` and intersects flat ground at the relative altitude.
+  Inputs: `--camera-hfov` (default 81 deg, A8 mini spec, **not measured on this unit**) and the last
+  GLOBAL_POSITION_INT (lat/lon, relative alt, heading), cached by `MavlinkBackend._on_message` ->
+  `latest_position()` (no extra MAVLink traffic; stale after 2 s). Shown as "target 4.2 m, brg 131  lat, lon":
+  bottom of the follow video (white ring = the feet point used), in `status`, in the `follow` reply and in the
+  ~1 s follow log line. None below 1.5 m relative altitude (baro drift on the ground is ~1 m), at/above the
+  horizon, or beyond 200 m. Error sources: altitude above the target's ground (home-relative baro), flat ground,
+  HFOV, and in FPV mode the body's own pitch/roll. Live check 2026-12-11: cache 0.1 s old, heading 121 deg.
+  Unit tests: `tests/test_geo.py`.
 - **Follow video (overlay): `rtsp://192.168.144.30:8555/follow`**, H.264 640x360 at 15 fps.
   - Verified on the Herelink ground unit (192.168.144.11), 2026-12-09.
   - Shows the camera, plus:

@@ -16,6 +16,8 @@ def _follow_label(v) -> str:
         text += f", waiting for follow_confirm, {max(0.0, v.confirm_deadline - time.time()):.0f} s left"
     if v.message:
         text += f", {v.message}"
+    if v.state in ("CONFIRM", "TRACKING") and v.target_fix is not None:
+        text += f", estimated {v.target_fix.label()}"
     return text + ")"
 
 

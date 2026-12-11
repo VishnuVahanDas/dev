@@ -103,6 +103,10 @@ def render(frame: np.ndarray | None, view, now: float | None = None) -> np.ndarr
         )
     elif state in ("CONFIRM", "TRACKING"):
         _banner(img, "TARGET NOT VISIBLE (tracker searching)", RED, y=HEIGHT - 30, scale=0.5)
+    if state in ("CONFIRM", "TRACKING") and view.box is not None and view.target_fix is not None:
+        fx, fy = int((view.box[0] + view.box[2] / 2) * sx), int((view.box[1] + view.box[3]) * sy)
+        cv2.circle(img, (fx, fy), 5, WHITE, 2, cv2.LINE_AA)  # the feet point the estimate uses
+        _banner(img, view.target_fix.label(), WHITE, y=HEIGHT - 30, scale=0.5)
 
     if state == "CONFIRM":
         left = max(0.0, (view.confirm_deadline or now) - now)

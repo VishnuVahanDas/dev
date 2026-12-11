@@ -21,6 +21,9 @@ ALIBABA_BASE_URL = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
 ALIBABA_QWEN_MODEL = "qwen2.5-vl-72b-instruct"
 DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 DEFAULT_TELEMETRY_HZ = 5.0
+# Horizontal field of view of the follow camera frame (SIYI A8 mini at 1x, spec; not yet measured
+# on this unit). Used only to show where the target is on the ground (geo.py), not for control.
+DEFAULT_CAMERA_HFOV_DEG = 81.0
 DEFAULT_VELOCITY_DURATION_S = 5.0
 POST_ARM_DELAY_S = 1.0
 TAKEOFF_ALT_TOLERANCE_M = 1.0

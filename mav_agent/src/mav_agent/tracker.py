@@ -11,7 +11,8 @@ import cv2
 import numpy as np
 
 from mav_agent.control.protocol import FlightBackend
-from mav_agent.defaults import DEFAULT_QWEN_MODEL, QWEN_API
+from mav_agent.defaults import DEFAULT_CAMERA_HFOV_DEG, DEFAULT_QWEN_MODEL, QWEN_API
+from mav_agent.geo import GroundFix, locate_target
 from mav_agent.perception.siyi import pitch_error, read_gimbal_pitch
 from mav_agent.qwen_bbox import get_bbox_from_qwen_frame
 
@@ -162,6 +163,7 @@ class FollowView:
     keep_distance: bool = False
     target_size: float = 0.5
     camera_pitch: float = 0.0  # deg; <= -10 means the feet-row distance law
+    target_fix: GroundFix | None = None  # where the target is on the ground (display only)
     ended_at: float | None = None
 
 
@@ -190,6 +192,7 @@ class FollowController:
         servoing_controller: DroneVisualServoingController | None = None,
         camera_pitch_deg: float = 0.0,
         gimbal_ip: str | None = None,
+        camera_hfov_deg: float = DEFAULT_CAMERA_HFOV_DEG,
     ) -> None:
         self._control = control
         self._get_frame = get_frame
@@ -202,6 +205,7 @@ class FollowController:
             camera_pitch_deg=camera_pitch_deg
         )
         self._gimbal_ip = gimbal_ip or None  # SIYI SDK, read only: checks the pitch at follow
+        self.camera_hfov_deg = camera_hfov_deg
         self._tracking_active = False
         self._tracking_thread: threading.Thread | None = None
         self._current_object: str | None = None
@@ -236,6 +240,31 @@ class FollowController:
         from mav_agent.skills.helpers import ensure_guided_armed
 
         return ensure_guided_armed(self._control)
+
+    def locate(self, box, frame_w: float, frame_h: float) -> GroundFix | None:
+        """Target's ground position from its box (feet) and the vehicle's last streamed
+        position; None without fresh telemetry, below 1.5 m, or at/above the horizon."""
+        latest = getattr(self._control, "latest_position", None)
+        if box is None or not callable(latest):
+            return None
+        try:
+            pos = latest()
+        except Exception:
+            logger.debug("latest_position failed", exc_info=True)
+            return None
+        if not pos:
+            return None
+        return locate_target(
+            box,
+            frame_w,
+            frame_h,
+            hfov_deg=self.camera_hfov_deg,
+            camera_pitch_deg=self.servoing_controller.camera_pitch_deg,
+            alt_m=pos.get("alt_rel_m"),
+            heading_deg=pos.get("heading_deg"),
+            lat=pos.get("lat"),
+            lon=pos.get("lon"),
+        )
 
     def _camera_pitch_problem(self) -> str | None:
         """Refuse follow if the gimbal's pitch does not match what the control law assumes.
@@ -373,6 +402,7 @@ class FollowController:
                 keep_distance=keep_distance,
                 target_size=self.servoing_controller.target_height_frac,
                 camera_pitch=self.servoing_controller.camera_pitch_deg,
+                target_fix=self.locate((x, y, w, h), fw, fh),
                 ended_at=None,
             )
             self._tracking_active = True
@@ -382,9 +412,11 @@ class FollowController:
                 daemon=True,
             )
             self._tracking_thread.start()
+            fix = self.view().target_fix
             box_txt = (
                 f"bbox xyxy=[{x1:.0f},{y1:.0f},{x2:.0f},{y2:.0f}] on {fw}x{fh}, "
                 f"size {h / fh:.2f} of frame height. "
+                + (f"Estimated {fix.label()} (flat ground, display only). " if fix else "")
             )
             sc = self.servoing_controller
             if not keep_distance:
@@ -465,7 +497,7 @@ class FollowController:
                 ok, bbox = csrt.update(frame)
                 if not ok:
                     lost_track_count += 1
-                    self._set_view(frame=frame, box=None)
+                    self._set_view(frame=frame, box=None, target_fix=None)
                     if lost_track_count >= max_lost_frames:
                         end_msg = "target lost"
                         logger.warning("CSRT lost track after %d frames", frame_count)
@@ -473,13 +505,14 @@ class FollowController:
                     continue
                 lost_track_count = 0
                 x, y, w, h = bbox
+                fh, fw = frame.shape[:2]
+                fix = self.locate((x, y, w, h), fw, fh)
                 if view.state == "CONFIRM":
-                    self._set_view(frame=frame, box=(x, y, w, h))
+                    self._set_view(frame=frame, box=(x, y, w, h), target_fix=fix)
                     time.sleep(0.033)
                     continue
                 current_x = x + w / 2
                 current_y = y + h / 2
-                fh, fw = frame.shape[:2]
                 center_x = fw / 2
                 center_y = fh / 2
                 vx, vy, vz, yaw_rate = self.servoing_controller.compute_velocity_control(
@@ -498,11 +531,13 @@ class FollowController:
                     ),
                 )
                 self._sent_motion = True
-                self._set_view(frame=frame, box=(x, y, w, h), cmd=(vx, vy, vz, yaw_rate))
+                self._set_view(
+                    frame=frame, box=(x, y, w, h), cmd=(vx, vy, vz, yaw_rate), target_fix=fix
+                )
                 if frame_count == 1 or frame_count % 30 == 0:
                     logger.info(
                         "follow frame=%d bbox=(%.0f,%.0f,%.0f,%.0f) size=%.2f err=(%.0f,%.0f) "
-                        "cmd vx=%.3f vy=%.3f vz=%.3f yaw_rate=%.3f sent=%s",
+                        "cmd vx=%.3f vy=%.3f vz=%.3f yaw_rate=%.3f sent=%s %s",
                         frame_count,
                         x,
                         y,
@@ -516,6 +551,7 @@ class FollowController:
                         vz,
                         yaw_rate,
                         sent,
+                        fix.label() if fix else "target position n/a",
                     )
                 if not sent and frame_count <= 3:
                     logger.warning(
