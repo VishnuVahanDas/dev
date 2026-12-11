@@ -79,7 +79,9 @@ def register_vision_skills() -> None:
     register_skill(
         "follow",
         "Start visual follow: Qwen bbox + CSRT tracker. Holds altitude and yaws to keep the "
-        "target centered; with keep_distance=true also moves forward/back to hold its size. "
+        "target centered; with keep_distance=true also moves forward/back to hold its distance "
+        "(forward camera: box size; tilted camera, mav-cli --camera-pitch: the target's feet on "
+        "the centre row, i.e. ground distance ~ altitude at -45 deg; fly higher to follow farther). "
         "By default it only LOCKS ON and waits: the operator checks the box on the follow "
         "video, then follow_confirm starts motion (stop cancels; expires after 20 s). "
         "Never call follow_confirm yourself unless the user confirms the target.",
@@ -89,8 +91,8 @@ def register_vision_skills() -> None:
             "duration": "Seconds to run after confirmation; 0 means until stop",
             "confirm": "true/false, default true (wait for follow_confirm before moving)",
             "keep_distance": "true/false, default false (yaw only, no forward/back motion)",
-            "target_size": "With keep_distance: target box height / frame height to hold "
-            "(0.05-0.95, default 0.5; bigger = closer)",
+            "target_size": "With keep_distance and a forward camera: target box height / frame "
+            "height to hold (0.05-0.95, default 0.5; bigger = closer). Not used with a tilted camera",
         },
     )
     register_skill(

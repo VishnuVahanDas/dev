@@ -26,6 +26,8 @@ from urllib.parse import urlparse
 import cv2
 import numpy as np
 
+from mav_agent.tracker import DroneVisualServoingController
+
 if TYPE_CHECKING:
     from mav_agent.session import DroneSession
 
@@ -109,7 +111,12 @@ def render(frame: np.ndarray | None, view, now: float | None = None) -> np.ndarr
             img, "not moving - follow_confirm to start, stop to cancel", WHITE, y=30, scale=0.45
         )
     elif state == "TRACKING":
-        mode = f"keep distance {view.target_size:.2f}" if view.keep_distance else "yaw only"
+        if not view.keep_distance:
+            mode = "yaw only"
+        elif view.camera_pitch <= DroneVisualServoingController.TILT_MIN_DEG:
+            mode = f"keep distance, cam {view.camera_pitch:.0f} deg"
+        else:
+            mode = f"keep distance {view.target_size:.2f}"
         _banner(img, f"FOLLOWING {view.query}  [{mode}]", GREEN)
         if view.cmd is not None:
             vx, _vy, _vz, yr = view.cmd

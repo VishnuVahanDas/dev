@@ -12,6 +12,7 @@ import numpy as np
 
 from mav_agent.control.protocol import FlightBackend
 from mav_agent.defaults import DEFAULT_QWEN_MODEL, QWEN_API
+from mav_agent.perception.siyi import pitch_error, read_gimbal_pitch
 from mav_agent.qwen_bbox import get_bbox_from_qwen_frame
 
 if TYPE_CHECKING:
@@ -33,9 +34,17 @@ class DroneVisualServoingController:
     - Vertical: altitude is held unless lock_altitude=False. With a level camera a target seen
       from above sits below the image center, so vertical centering would descend toward it.
 
+    Tilted camera (camera_pitch_deg <= TILT_MIN_DEG, e.g. -45 on the A8 in follow mode): the
+    distance cue is the target's FEET row (box bottom) instead of its box height. At a held
+    altitude h, the feet on the image's centre row mean a ground distance of h / tan(-pitch)
+    (= h at -45). Feet below the centre row -> too close -> back off; above -> forward.
+    `target_height_frac` is not used then.
+
     Before 2026-12-09 this always flew forward at a constant 0.2 m/s and descended to center the
     target vertically (it would close in on a person indefinitely).
     """
+
+    TILT_MIN_DEG = -10.0  # camera pitch at or below this uses the feet-row distance law
 
     def __init__(
         self,
@@ -48,6 +57,9 @@ class DroneVisualServoingController:
         max_backward=0.5,
         vertical_error_gain=0.0012,
         max_vz=0.45,
+        camera_pitch_deg=0.0,
+        row_gain=2.0,
+        target_row_frac=0.5,
     ):
         self.lateral_error_to_yaw_rate = lateral_error_to_yaw_rate  # rad/s per pixel
         self.max_yaw_rate = max_yaw_rate  # rad/s
@@ -58,21 +70,36 @@ class DroneVisualServoingController:
         self.max_backward = max_backward  # m/s
         self.vertical_error_gain = vertical_error_gain  # m/s down per px (lock_altitude=False)
         self.max_vz = max_vz
+        self.camera_pitch_deg = camera_pitch_deg  # deg, negative = down (SIYI convention)
+        self.row_gain = row_gain  # m/s per unit of feet-row error (frame-height fraction), tilted
+        self.target_row_frac = target_row_frac  # feet row / frame height to hold, tilted
+
+    @property
+    def tilted(self) -> bool:
+        return self.camera_pitch_deg <= self.TILT_MIN_DEG
 
     def forward_speed(self, box_y, box_h, frame_h, error_x=0.0, center_x=None) -> float:
-        """Body-frame forward speed (m/s, negative = back off) from the box height."""
+        """Body-frame forward speed (m/s, negative = back off): from the box height with a
+        level camera, from the feet row (box bottom) with a tilted one."""
         if frame_h <= 0 or box_h <= 0:
             return 0.0
-        err = self.target_height_frac - box_h / frame_h  # > 0: too small/far -> forward
-        if abs(err) < self.size_deadband:
-            return 0.0
-        vx = max(-self.max_backward, min(self.max_forward, self.distance_gain * err))
-        if vx > 0:
-            edge = 2.0  # px
-            if box_y <= edge or box_y + box_h >= frame_h - edge:
+        edge = 2.0  # px
+        if self.tilted:
+            # > 0: feet above the target row = too far -> forward. A box cut off at the bottom
+            # edge puts the feet at (or below) the edge: too close, so it backs off.
+            err = self.target_row_frac - (box_y + box_h) / frame_h
+            if abs(err) < self.size_deadband:
+                return 0.0
+            vx = max(-self.max_backward, min(self.max_forward, self.row_gain * err))
+        else:
+            err = self.target_height_frac - box_h / frame_h  # > 0: too small/far -> forward
+            if abs(err) < self.size_deadband:
+                return 0.0
+            vx = max(-self.max_backward, min(self.max_forward, self.distance_gain * err))
+            if vx > 0 and (box_y <= edge or box_y + box_h >= frame_h - edge):
                 return 0.0  # box cut off by the frame: it may be closer than it looks
-            if center_x and abs(error_x) > 0.5 * center_x:
-                return 0.0  # target far off to the side: turn toward it first
+        if vx > 0 and center_x and abs(error_x) > 0.5 * center_x:
+            return 0.0  # target far off to the side: turn toward it first
         return vx
 
     def compute_velocity_control(
@@ -134,6 +161,7 @@ class FollowView:
     confirm_deadline: float | None = None
     keep_distance: bool = False
     target_size: float = 0.5
+    camera_pitch: float = 0.0  # deg; <= -10 means the feet-row distance law
     ended_at: float | None = None
 
 
@@ -146,6 +174,8 @@ class FollowController:
     """
 
     CONFIRM_TIMEOUT = 20.0
+    PITCH_TOL_DEG = 5.0  # tilted: gimbal must be within this of --camera-pitch
+    LEVEL_MAX_DEG = 20.0  # level: refuse if the gimbal is tilted more than this
 
     def __init__(
         self,
@@ -158,6 +188,8 @@ class FollowController:
         qwen_api: str = QWEN_API,
         api_key: str | None = None,
         servoing_controller: DroneVisualServoingController | None = None,
+        camera_pitch_deg: float = 0.0,
+        gimbal_ip: str | None = None,
     ) -> None:
         self._control = control
         self._get_frame = get_frame
@@ -166,7 +198,10 @@ class FollowController:
         self._qwen_base_url = qwen_base_url
         self._qwen_api = qwen_api
         self._api_key = api_key
-        self.servoing_controller = servoing_controller or DroneVisualServoingController()
+        self.servoing_controller = servoing_controller or DroneVisualServoingController(
+            camera_pitch_deg=camera_pitch_deg
+        )
+        self._gimbal_ip = gimbal_ip or None  # SIYI SDK, read only: checks the pitch at follow
         self._tracking_active = False
         self._tracking_thread: threading.Thread | None = None
         self._current_object: str | None = None
@@ -202,6 +237,42 @@ class FollowController:
 
         return ensure_guided_armed(self._control)
 
+    def _camera_pitch_problem(self) -> str | None:
+        """Refuse follow if the gimbal's pitch does not match what the control law assumes.
+
+        A tilted law with a level camera sees the feet below centre at any distance and backs
+        off forever; that case also refuses when the gimbal cannot be read. No gimbal_ip: no check.
+        """
+        if not self._gimbal_ip:
+            return None
+        pitch = self.servoing_controller.camera_pitch_deg
+        tilted = self.servoing_controller.tilted
+        got = read_gimbal_pitch(self._gimbal_ip)
+        if got is None:
+            if tilted:
+                return (
+                    f"Gimbal at {self._gimbal_ip} did not answer, so its pitch can't be checked "
+                    f"against camera pitch {pitch:.0f} deg. Not following. Check the A8, or run "
+                    f"scripts/siyi_gimbal.py tilt --pitch {pitch:.0f}."
+                )
+            logger.warning("gimbal %s did not answer; pitch not checked", self._gimbal_ip)
+            return None
+        reported, inverted = got
+        if tilted:
+            if pitch_error(reported, pitch, inverted) > self.PITCH_TOL_DEG:
+                return (
+                    f"Gimbal pitch is {reported:.1f} deg but follow is set for {pitch:.0f} deg "
+                    f"(tilted camera). Run scripts/siyi_gimbal.py tilt --pitch {pitch:.0f} first."
+                )
+        elif pitch_error(reported, 0.0, inverted) > self.LEVEL_MAX_DEG:
+            return (
+                f"Gimbal pitch is {reported:.1f} deg but follow is set for a forward camera. "
+                "Run scripts/siyi_gimbal.py lock-forward, or restart mav-agent with "
+                f"--camera-pitch {reported:.0f}."
+            )
+        logger.info("gimbal pitch %.1f deg (follow set for %.0f)", reported, pitch)
+        return None
+
     def _agent_has_control(self) -> bool:
         check = getattr(self._control, "agent_has_control", None)
         if not callable(check):
@@ -230,6 +301,9 @@ class FollowController:
                 return "Invalid target_size (expected 0.05..0.95, box height / frame height)."
             self.servoing_controller.target_height_frac = target_size
         self._keep_distance = keep_distance
+        pitch_problem = self._camera_pitch_problem()
+        if pitch_problem:
+            return pitch_problem
         if self._session is not None and not self._session.start_video():
             return (
                 "Error: No video source. For mavlink use --image-source udp with "
@@ -298,6 +372,7 @@ class FollowController:
                 confirm_deadline=time.time() + timeout if confirm else None,
                 keep_distance=keep_distance,
                 target_size=self.servoing_controller.target_height_frac,
+                camera_pitch=self.servoing_controller.camera_pitch_deg,
                 ended_at=None,
             )
             self._tracking_active = True
@@ -311,12 +386,19 @@ class FollowController:
                 f"bbox xyxy=[{x1:.0f},{y1:.0f},{x2:.0f},{y2:.0f}] on {fw}x{fh}, "
                 f"size {h / fh:.2f} of frame height. "
             )
-            mode_txt = (
-                f"Altitude held; keeping distance (target size "
-                f"{self.servoing_controller.target_height_frac:.2f}). "
-                if keep_distance
-                else "Altitude held; yaw only (no forward/back motion). "
-            )
+            sc = self.servoing_controller
+            if not keep_distance:
+                mode_txt = "Altitude held; yaw only (no forward/back motion). "
+            elif sc.tilted:
+                mode_txt = (
+                    f"Altitude held; keeping distance by the target's feet row "
+                    f"({sc.target_row_frac:.2f} of frame height, camera {sc.camera_pitch_deg:.0f} deg: "
+                    "ground distance ~ altitude / tan(-pitch)); target_size is not used. "
+                )
+            else:
+                mode_txt = (
+                    f"Altitude held; keeping distance (target size {sc.target_height_frac:.2f}). "
+                )
             if confirm:
                 return (
                     f"Target locked: {self._current_object}, {box_txt}"

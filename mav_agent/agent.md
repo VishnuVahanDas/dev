@@ -18,10 +18,11 @@ move_to_position, follow, ...). The same skill registry is served three ways:
 Vision skills (`describe`, `follow`) call **Qwen-VL** through an OpenAI-compatible API
 (local vLLM, or Alibaba DashScope with `--qwen-api remote` + `ALIBABA_API_KEY`).
 
-**Camera assumption: hard-mounted, forward-looking.** `tracker.py` maps horizontal pixel
-error straight to body yaw rate and vertical error to climb rate. On the A8 (a gimbal) this
-holds only in **FPV mode, centered** (see section 4). `scripts/siyi_gimbal.py lock-forward`
-sets that up.
+**Camera: forward or tilted down (`--camera-pitch`, since 2026-12-11).** `tracker.py` maps horizontal
+pixel error to body yaw rate and holds altitude. For `keep_distance` it holds the box height with a forward
+camera (`--camera-pitch 0`: A8 in FPV, centred, `scripts/siyi_gimbal.py lock-forward`), or the target's
+feet row with a tilted one (`--camera-pitch -45`: A8 in follow mode at -45, `siyi_gimbal.py tilt --pitch -45`).
+See "Tilted camera" in section 9.
 
 ## 2. Code map (`src/mav_agent/`)
 
@@ -67,8 +68,10 @@ into `br0` = `192.168.144.30/24`, the SIYI subnet. Don't change this.
 - Gimbal SDK on UDP `37260`. `scripts/siyi_gimbal.py info` prints firmware, motion mode,
   attitude and main-stream codec/resolution. The stream may be H.265; OpenCV decodes it in software.
 - **The A8 is switched per mission** (user decision 2026-11-21). It is never used by both stacks at once:
-  - mav-agent: `scripts/siyi_gimbal.py lock-forward` sets FPV mode and centers the gimbal, verifying |yaw|,|pitch| <= 3 deg.
-    `run_mcp_a8.sh` runs it automatically.
+  - mav-agent, tilted (default in the service since 2026-12-11, `CAMERA_PITCH=-45`): `scripts/siyi_gimbal.py tilt --pitch -45`
+    sets follow mode (pitch stabilised, yaw follows the nose) and pitch -45, verifying within 3 deg.
+  - mav-agent, forward (`CAMERA_PITCH=0`): `scripts/siyi_gimbal.py lock-forward` sets FPV mode and centers the gimbal, verifying |yaw|,|pitch| <= 3 deg.
+  - `run_mcp_a8.sh` runs the matching one unless `SKIP_GIMBAL=1` (the service sets that; run it by hand before a mission).
   - ngps_flight: `scripts/siyi_gimbal.py look-down` sets follow mode (yaw tracks the airframe) and pitch -90.
     ngps calibration (HFOV, yaw/nadir offsets, latency) must be measured on the A8; see ngps_flight's report.
 - RTSP frames are scaled to 640x360 in `perception/rtsp.py`. The follow gains are in pixels and
@@ -116,6 +119,7 @@ static (ch8 1906 with `RC8_OPTION=4` RTL). User confirmed this channel setup is 
   - `RTL_ALT_M=15`, `GUID_TIMEOUT=3`.
   - **Fence off** (`FENCE_ENABLE=0`, preset `TYPE=7` / `RADIUS=300` / `ALT_MAX=100`). The user chose to keep it off for the first field flight.
 - Field test checklist: commands go through `scripts/mav.sh <skill> key=value` over SSH on the Orin (calls the local MCP server).
+  Pre-flight FC health (read only): `.venv/bin/python scripts/fc_health.py` (GPS, battery vs `BATT_ARM_VOLT` 22.8, EKF, FC pre-arm reasons).
 - **ngps on drone 2: bench, 2026-12-09.**
   - **FC:** `fc_backups/apply_ngps_params_drone2.py` (user-approved).
     - Settings: `SERIAL6_PROTOCOL=45` (DDS on USB if02), `VISO_TYPE=1`, `EK3_SRC2/3_POSXY=6`, `EK3_SRC2/3_YAW=1`, `RC6_OPTION=90` (later 0, see the wheel), `SCR_ENABLE=1`, `VISO_DELAY_MS=250`.
@@ -244,13 +248,13 @@ cd /home/vyom/Documents/dev/mav_agent
 #   For SITL: sudo systemctl stop mav-agent-router, then scripts/run_router.sh sitl
 # MCP server is also a service (enabled at boot, SKIP_GIMBAL=1 so the A8 does not move at boot):
 #   systemctl status mav-agent-mcp; journalctl -u mav-agent-mcp -f   (unit: config/systemd/mav-agent-mcp.service)
-#   Before a mission: python3 scripts/siyi_gimbal.py lock-forward
+#   Before a mission: python3 scripts/siyi_gimbal.py tilt --pitch -45   (matches CAMERA_PITCH in the unit)
 #   The MCP server holds udp :14551; scripts/diagnostics use the router's `tools` endpoint udpin:127.0.0.1:14552.
 scripts/run_mcp_a8.sh                      # auto-uses udpin:127.0.0.1:14551 while the router runs
 
 # Real vehicle, A8 camera: check link -> gimbal FPV + center -> MCP server (FC auto-detected on USB)
 scripts/run_mcp_a8.sh                      # add QWEN_URL=http://<qwen-host>:8000/v1 once vision exists
-#   env: CAM_IP, RTSP_URL, FC_CONNECTION, QWEN_URL, QWEN_API, MCP_HOST, SKIP_GIMBAL=1
+#   env: CAM_IP, RTSP_URL, FC_CONNECTION, QWEN_URL, QWEN_API, MCP_HOST, SKIP_GIMBAL=1, CAMERA_PITCH (deg, default 0)
 
 # Same thing by hand
 .venv/bin/python scripts/siyi_gimbal.py lock-forward
@@ -377,6 +381,20 @@ and the A8 image orientation in FPV mode (section 4).
     - `status` shows the follow state.
     - `stop_motion` is sent only if motion was actually sent.
     - `confirm=false` skips the step (SITL only).
+- **Tilted camera (2026-12-11, user request: the forward camera needed the target far away at low altitude).**
+  - `mav-cli --camera-pitch DEG` (negative = down; `run_mcp_a8.sh` env `CAMERA_PITCH`; the service sets -45).
+    At -10 or below, `keep_distance` holds the box bottom (feet) on `target_row_frac` 0.5 of the frame instead of the
+    box height: 2.0 m/s per frame-height fraction, 0.05 deadband, 0.5 m/s cap. At a held altitude h the feet on the
+    centre row mean ground distance h / tan(-pitch) (= h at -45). Feet cut off at the bottom edge -> backs off at max.
+    No forward motion while the target is more than half a frame-width off centre. `target_size` is not used.
+  - A8 at -45 sees about 20-70 deg below horizontal (VFOV ~51 deg): ground from 0.35 h to 2.8 h. A target farther than
+    ~2.8x the altitude is out of view.
+  - Yaw gain is unchanged (0.001 rad/s per px). With the tilt each pixel is ~1.4x more bearing, so turning is a bit softer.
+  - **Gimbal check:** `--gimbal-ip` (run_mcp_a8.sh passes `CAM_IP`) makes `follow` read the A8 pitch (SIYI SDK,
+    read only, `perception/siyi.py`) before locking on. Tilted: refuses unless within 5 deg, and refuses if the gimbal
+    does not answer (a tilted law with a level camera would back off forever). Forward: refuses only if tilted > 20 deg.
+  - Bench 2026-12-11 on drone 2's A8: `tilt --pitch -45` -> follow mode, pitch -44.9; the check passed for -45 and refused
+    for -30 and 0. Unit tests: `tests/test_camera_tilt.py` (control law, check, SIYI reader vs a fake gimbal). Not flown yet.
 - **Follow video (overlay): `rtsp://192.168.144.30:8555/follow`**, H.264 640x360 at 15 fps.
   - Verified on the Herelink ground unit (192.168.144.11), 2026-12-09.
   - Shows the camera, plus:

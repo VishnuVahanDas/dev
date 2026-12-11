@@ -306,7 +306,23 @@ def main() -> None:
         help="RTSP port for the annotated follow video, rtsp://<this-host>:PORT/follow "
         f"(MCP mode; all interfaces, view only; 0 = off; default {DEFAULT_OVERLAY_PORT})",
     )
+    p.add_argument(
+        "--camera-pitch",
+        type=float,
+        default=0.0,
+        help="Camera pitch in deg, negative = down (default 0 = forward camera). At -10 or below, "
+        "follow keep_distance holds the target's feet row instead of its box height. Set the "
+        "gimbal to match: scripts/siyi_gimbal.py tilt --pitch DEG",
+    )
+    p.add_argument(
+        "--gimbal-ip",
+        default=None,
+        help="SIYI gimbal IP (SDK UDP 37260). follow then reads its pitch and refuses on a "
+        "mismatch with --camera-pitch. Read only; it never moves the gimbal. Default: no check",
+    )
     args = p.parse_args()
+    if not -90.0 <= args.camera_pitch <= 0.0:
+        p.error("--camera-pitch must be between -90 and 0 (negative = down)")
     control_config = _build_control_config(args)
     session = DroneSession(
         rtsp_url=args.rtsp,
@@ -314,6 +330,8 @@ def main() -> None:
         qwen_base_url=args.qwen_base_url,
         qwen_api=args.qwen_api,
         control_config=control_config,
+        camera_pitch_deg=args.camera_pitch,
+        gimbal_ip=args.gimbal_ip or None,
     )
 
     if args.mcp:

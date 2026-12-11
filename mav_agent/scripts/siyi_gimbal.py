@@ -8,11 +8,16 @@ On a gimbal that means: FPV mode (gimbal follows body roll/pitch/yaw) + centered
 The same A8 is switched per mission: ngps_flight needs it nadir instead (pitch -90 deg, yaw
 following the airframe so image-up tracks heading) -> follow mode + pitch -90 (`look-down`).
 
+mav-agent can also fly with the camera tilted down (`tilt`, default -45): follow mode, so pitch
+is stabilized (it doesn't swing when the drone tilts to fly forward) and yaw follows the nose.
+Start mav-agent with the same --camera-pitch so follow uses the feet-row distance law.
+
 Talks the SIYI gimbal SDK over UDP (camera default 192.168.144.25:37260). Stdlib only.
 
     python scripts/siyi_gimbal.py info          # firmware, mode, attitude, stream codec
     python scripts/siyi_gimbal.py lock-forward  # FPV mode + center + verify  (default; mav-agent)
     python scripts/siyi_gimbal.py look-down     # follow mode + pitch -90 + verify  (ngps_flight)
+    python scripts/siyi_gimbal.py tilt --pitch -45  # follow mode + pitch -45 + verify  (mav-agent, tilted)
     python scripts/siyi_gimbal.py center
     python scripts/siyi_gimbal.py mode {lock,follow,fpv}
 
@@ -160,10 +165,12 @@ def pitch_error(reported: float, target: float, inverted: bool) -> float:
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("action", nargs="?", default="lock-forward",
-                   choices=("info", "lock-forward", "look-down", "center", "mode"))
+                   choices=("info", "lock-forward", "look-down", "tilt", "center", "mode"))
     p.add_argument("mode", nargs="?", choices=tuple(MODES))
     p.add_argument("--ip", default=DEFAULT_IP)
     p.add_argument("--port", type=int, default=DEFAULT_PORT)
+    p.add_argument("--pitch", type=float, default=-45.0,
+                   help="tilt: camera pitch in deg, negative = down (default -45)")
     p.add_argument("--yaw-offset", type=float, default=float(os.environ.get("SIYI_YAW_OFFSET_DEG", "0")),
                    help="reported yaw (deg) when the camera points straight ahead (env SIYI_YAW_OFFSET_DEG)")
     a = p.parse_args()
@@ -188,24 +195,28 @@ def main() -> int:
         print(f"Set mode {a.mode}: {'ok' if g.set_mode(a.mode) else 'NOT CONFIRMED'}")
     elif a.action == "center":
         print(f"Center: {'ok' if g.center() else 'no ack'}")
-    elif a.action == "look-down":
+    elif a.action in ("look-down", "tilt"):
+        pitch = -90.0 if a.action == "look-down" else a.pitch
+        if not -90.0 <= pitch <= 0.0:
+            p.error("--pitch must be between -90 and 0 (negative = down)")
         ok_mode = g.set_mode("follow")
-        g.set_angles(yaw0, -90.0)
+        g.set_angles(yaw0, pitch)
         time.sleep(2.0)
         att = g.attitude()
-        print(f"Follow mode: {'ok' if ok_mode else 'NOT CONFIRMED'}")
+        print(f"Follow mode: {'ok' if ok_mode else 'NOT CONFIRMED'}  target pitch {pitch:.1f}")
         if att:
             print(f"Attitude yaw={att[0]:.1f} (vs straight {_wrap(att[0] - yaw0):+.1f}) "
                   f"pitch={att[1]:.1f} roll={att[2]:.1f} deg")
-        if not ok_mode or (att and (abs(_wrap(att[0] - yaw0)) > 3 or pitch_error(att[1], -90.0, inverted) > 3)):
-            print("WARNING: gimbal not confirmed nadir/follow; ngps_flight assumes a straight-down camera.",
-                  file=sys.stderr)
+        if not ok_mode or (att and (abs(_wrap(att[0] - yaw0)) > 3 or pitch_error(att[1], pitch, inverted) > 3)):
+            what = ("nadir/follow; ngps_flight assumes a straight-down camera" if a.action == "look-down"
+                    else f"at {pitch:.0f} deg/follow; mav-agent --camera-pitch {pitch:.0f} assumes it")
+            print(f"WARNING: gimbal not confirmed {what}.", file=sys.stderr)
             return 2
     elif a.action == "lock-forward":
         ok_mode = g.set_mode("fpv")
         g.center()
         g.set_angles(yaw0, 0.0)
-        time.sleep(1.5)
+        time.sleep(2.5)  # 1.5 s was not enough coming back from a -45 tilt (read -4.2, then -1.7)
         att = g.attitude()
         print(f"FPV mode: {'ok' if ok_mode else 'NOT CONFIRMED'}")
         if att:

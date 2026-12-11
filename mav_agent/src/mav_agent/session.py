@@ -38,6 +38,8 @@ class DroneSession:
         api_key: str | None = None,
         *,
         control_config: ControlConfig | None = None,
+        camera_pitch_deg: float = 0.0,
+        gimbal_ip: str | None = None,
     ) -> None:
         cfg = control_config or ControlConfig(connection_string=connection_string)
         self._config = cfg
@@ -47,6 +49,8 @@ class DroneSession:
         self._qwen_base_url = qwen_base_url
         self._qwen_api = qwen_api
         self._api_key = api_key
+        self._camera_pitch_deg = camera_pitch_deg  # deg, negative = down (follow's control law)
+        self._gimbal_ip = gimbal_ip  # SIYI SDK, read only: follow checks the pitch against it
         self._tracker: FollowController | None = None
         self._frame_source: FrameSource | None = None
         self._perception_kind: str | None = None
@@ -147,6 +151,8 @@ class DroneSession:
                 qwen_base_url=vision.base_url,
                 qwen_api=vision.qwen_api,
                 api_key=vision.api_key,
+                camera_pitch_deg=self._camera_pitch_deg,
+                gimbal_ip=self._gimbal_ip,
             )
         return self._tracker
 
