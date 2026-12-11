@@ -6,7 +6,10 @@ Prepared 2026-12-09. The geofence stays **off** for this flight (team decision).
 ## Roles
 
 - **Pilot:** holds the Herelink the whole time and can take over at any moment.
-- **Operator:** types mav-agent commands on the GCS laptop (SSH into the Orin).
+- **Operator:** on the GCS laptop (Windows, through the Herelink ground unit):
+  - a terminal with `ssh vyom@192.168.144.30` for the mav-agent commands (`scripts/mav.sh ...`);
+  - **Mission Planner** for telemetry: mode, altitude, battery, GPS and the FC's messages.
+  - Every command in this checklist is typed in the SSH session, on the Orin.
 
 ## Taking over (pilot)
 
@@ -25,7 +28,12 @@ Prepared 2026-12-09. The geofence stays **off** for this flight (team decision).
 
 ## Automatic safety (FC)
 
-- RC link lost: RTL. Ground station lost: RTL.
+- RC link lost: RTL.
+- **Ground station lost (5 s): RTL** while in GUIDED (mav-agent) or AUTO. In LOITER / ALT_HOLD / STABILIZE the
+  drone carries on (`FS_GCS_ENABLE=1`, `FS_GCS_TIMEOUT=5`, `FS_OPTIONS=16`). So during mav-agent flights:
+  **don't close Mission Planner, and don't let the laptop sleep** (plug it in, turn sleep off).
+- **If the SSH session drops, mav-agent keeps going.** A running `follow` or `move_velocity` runs on the Orin and
+  does not need the laptop. The pilot presses **D** to stop it. Then reconnect SSH and run `scripts/mav.sh stop`.
 - Battery 21.0 V: RTL. Battery 19.8 V: LAND.
 - In GUIDED, if mav-agent stops sending commands for 3 s, the drone stops.
 - RTL climbs to **15 m**: fly where nothing nearby is taller.
@@ -41,6 +49,10 @@ Prepared 2026-12-09. The geofence stays **off** for this flight (team decision).
    ssh vyom@192.168.144.30
    ```
    **Do not go to the field until this works.** Without it no mav-agent command can be sent.
+   Then open Mission Planner on the laptop: it must show the drone (mode, GPS, battery) through the Herelink.
+   The Orin sends GCS MAVLink to **192.168.144.40** (`config/mavlink-router/orin.conf`). If the laptop gets a
+   different IP through the Herelink (`ipconfig`), Mission Planner may not get the Orin's stream: fix that
+   address (or the laptop's IP) before going out.
 2. Batteries charged (6S, about 25 V; the FC refuses to arm below **22.8 V**, `BATT_ARM_VOLT`). Props and tools packed. Herelink charged.
 3. On the Herelink, the follow video is set to `rtsp://192.168.144.30:8555/follow`.
 4. **The FC is in the GPS profile** (no ngps input, button A does nothing). On the Orin:
@@ -52,8 +64,8 @@ Prepared 2026-12-09. The geofence stays **off** for this flight (team decision).
 
 ## 1. Power-up checks at the field
 
-Put the drone in an open area. **Props on, Herelink on, pilot ready.**
-On the laptop, SSH into the Orin and run:
+Put the drone in an open area. **Props on, Herelink on, pilot ready.** Laptop plugged in, sleep off,
+Mission Planner connected. On the laptop, SSH into the Orin and run:
 
 ```bash
 cd ~/Documents/dev/mav_agent
@@ -164,6 +176,8 @@ After the flight, copy the FC log (SD card, or download it in Mission Planner) a
 
 - **Pilot:** press **D** (or **Home** for RTL).
 - **Operator:** `scripts/mav.sh stop`, then `scripts/mav.sh land`.
+- **SSH or laptop link lost:** the pilot presses **D** right away (mav-agent keeps running on the Orin; after 5 s
+  without the GCS the FC goes to RTL by itself if it is still in GUIDED).
 
 ## Reference
 
@@ -172,5 +186,5 @@ After the flight, copy the FC log (SD card, or download it in Mission Planner) a
   - **yellow**: waiting for confirmation;
   - **green**: following, with the speed and yaw being sent;
   - **red**: follow ended, with the reason.
-- Video URL: `rtsp://192.168.144.30:8555/follow`.
+- Video URL: `rtsp://192.168.144.30:8555/follow`. It can also be opened on the laptop (e.g. VLC) as a second view.
 - Setup details are in `mav_agent/agent.md`.
